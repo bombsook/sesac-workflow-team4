@@ -33,10 +33,10 @@ class WeatherError(Exception):
     pass
 
 
-def get_seoul_weather() -> CurrentWeather:
+def get_weather(latitude: float, longitude: float) -> CurrentWeather:
     params = {
-        "latitude": 37.5665,
-        "longitude": 126.9780,
+        "latitude": latitude,
+        "longitude": longitude,
         "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code",
         "timezone": "Asia/Seoul",
     }

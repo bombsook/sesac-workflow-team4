@@ -1,0 +1,96 @@
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from classifiers.query import ClassificationError, classify_query
+from config.settings import SettingsError, get_settings
+from integrations.weather import CurrentWeather, WeatherError, get_weather
+from services.search_sentence import SearchSentenceError, create_search_sentence
+
+
+class WorkflowState(TypedDict, total=False):
+    queries: list[str]
+    response: str
+    route: str
+    nodes: list[str]
+    tools: list[str]
+    passed: bool
+    weather: CurrentWeather
+    search_sentence: str
+
+
+def classify(state: WorkflowState) -> dict:
+    try:
+        settings = get_settings()
+        result = classify_query("\n".join(state["queries"]))
+    except (ClassificationError, SettingsError) as exc:
+        return {"route": "error", "response": f"조건을 판별하지 못했습니다: {exc}", "nodes": ["조건 판별"], "tools": [], "passed": False}
+
+    concept_ok = result.has_concept and result.concept_score >= settings.concept_threshold
+    party_ok = result.has_party_details and result.party_score >= settings.party_threshold
+    text = (
+        f"콘셉트: {result.concept_score:.0%} (기준 {settings.concept_threshold:.0%}, {'통과' if concept_ok else '미통과'})\n"
+        f"인원 명세: {result.party_score:.0%} (기준 {settings.party_threshold:.0%}, {'통과' if party_ok else '미통과'})\n"
+        "점수는 Solar의 자체 추정치이며 검증된 확률이 아닙니다."
+    )
+    missing = []
+    if not concept_ok:
+        missing.append("원하는 음식이나 분위기")
+    if not party_ok:
+        missing.append("함께 갈 인원수")
+    return {
+        "route": "ask" if missing else "weather",
+        "response": text + ("\n\n" + ", ".join(missing) + "를 알려 주세요." if missing else ""),
+        "nodes": ["조건 판별"], "tools": [], "passed": False,
+    }
+
+
+def ask_for_details(state: WorkflowState) -> dict:
+    return {"nodes": state["nodes"] + ["추가 정보 요청"]}
+
+
+def weather_step(state: WorkflowState) -> dict:
+    settings = get_settings()
+    try:
+        weather = get_weather(settings.latitude, settings.longitude)
+        text = (
+            f"\n\n설정된 위치의 현재 날씨 [도구] (기준 시각: {weather.time}, 한국 시간)\n"
+            f"날씨: {weather.description} | 기온: {weather.temperature}°C\n"
+            f"습도: {weather.humidity}% | 풍속: {weather.wind_speed} km/h\n출처: Open-Meteo"
+        )
+    except WeatherError:
+        return {
+            "response": state["response"] + "\n\n날씨 정보를 가져오지 못했습니다. 다시 시도해 주세요.",
+            "nodes": state["nodes"] + ["날씨 조회"], "tools": ["날씨 조회"], "route": "error",
+        }
+    return {
+        "response": state["response"] + text, "weather": weather, "route": "sentence",
+        "nodes": state["nodes"] + ["날씨 조회"], "tools": ["날씨 조회"],
+    }
+
+
+def sentence_step(state: WorkflowState) -> dict:
+    nodes = state["nodes"] + ["검색 문장 생성"]
+    try:
+        sentence = create_search_sentence(state["queries"], state["weather"])
+    except SearchSentenceError as exc:
+        return {"response": state["response"] + f"\n\n{exc}", "nodes": nodes}
+    return {
+        "response": state["response"] + f"\n\n검색 문장: {sentence} [도구]",
+        "search_sentence": sentence,
+        "nodes": nodes,
+        "passed": True,
+    }
+
+
+builder = StateGraph(WorkflowState)
+builder.add_node("조건 판별", classify)
+builder.add_node("추가 정보 요청", ask_for_details)
+builder.add_node("날씨 조회", weather_step)
+builder.add_node("검색 문장 생성", sentence_step)
+builder.add_edge(START, "조건 판별")
+builder.add_conditional_edges("조건 판별", lambda state: state["route"], {"ask": "추가 정보 요청", "weather": "날씨 조회", "error": END})
+builder.add_edge("추가 정보 요청", END)
+builder.add_conditional_edges("날씨 조회", lambda state: state["route"], {"sentence": "검색 문장 생성", "error": END})
+builder.add_edge("검색 문장 생성", END)
+graph = builder.compile()
