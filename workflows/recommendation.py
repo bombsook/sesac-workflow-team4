@@ -4,6 +4,7 @@ from langgraph.graph import END, START, StateGraph
 
 from classifiers.query import ClassificationError, classify_query
 from config.settings import SettingsError, get_settings
+from integrations.restaurants import RestaurantMatch, RestaurantSearchError, search_restaurants
 from integrations.weather import CurrentWeather, WeatherError, get_weather
 from services.search_sentence import SearchSentenceError, create_search_sentence
 
@@ -17,6 +18,7 @@ class WorkflowState(TypedDict, total=False):
     passed: bool
     weather: CurrentWeather
     search_sentence: str
+    restaurants: list[RestaurantMatch]
 
 
 def classify(state: WorkflowState) -> dict:
@@ -83,6 +85,20 @@ def sentence_step(state: WorkflowState) -> dict:
     }
 
 
+def restaurant_step(state: WorkflowState) -> dict:
+    """검색 문장으로 식당을 찾고 화면에 전달한다."""
+    nodes = state["nodes"] + ["식당 검색"]
+    tools = state["tools"] + ["벡터 DB 검색"]
+    try:
+        restaurants = search_restaurants(state["search_sentence"])
+    except RestaurantSearchError as exc:
+        return {"nodes": nodes, "tools": tools, "response": state["response"] + f"\n\n{exc}"}
+    if not restaurants:
+        return {"nodes": nodes, "tools": tools,
+                "response": state["response"] + "\n\n식당 자료에서 확인하지 못했습니다. 음식이나 분위기를 바꿔 검색해 주세요."}
+    return {"nodes": nodes, "tools": tools, "restaurants": restaurants}
+
+
 builder = StateGraph(WorkflowState)
 builder.add_node("조건 판별", classify)
 builder.add_node("추가 정보 요청", ask_for_details)
@@ -92,5 +108,7 @@ builder.add_edge(START, "조건 판별")
 builder.add_conditional_edges("조건 판별", lambda state: state["route"], {"ask": "추가 정보 요청", "weather": "날씨 조회", "error": END})
 builder.add_edge("추가 정보 요청", END)
 builder.add_conditional_edges("날씨 조회", lambda state: state["route"], {"sentence": "검색 문장 생성", "error": END})
-builder.add_edge("검색 문장 생성", END)
+builder.add_node("식당 검색", restaurant_step)
+builder.add_conditional_edges("검색 문장 생성", lambda state: "search" if state.get("search_sentence") else "end", {"search": "식당 검색", "end": END})
+builder.add_edge("식당 검색", END)
 graph = builder.compile()
