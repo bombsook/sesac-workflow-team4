@@ -73,10 +73,10 @@ def _orders(text: str, takeout: bool) -> str:
     return " ".join(p for p in parts if not re.search(other, p) or re.search(target, p))
 
 
-def _status(row: dict, current: int, takeout: bool) -> str | None:
+def _status(row: dict, current: int, takeout: bool, include_closed: bool = False) -> str | None:
     """한 영업일의 회차별 마감과 임박 안내를 계산한다."""
     if str(row.get("휴무")).strip() in {"1", "True", "휴무", "Y"}:
-        return None
+        return "휴무" if include_closed else None
     starts, ends = [_minutes(str(row.get(k) or "")) for k in ("시작", "종료")]
     if len(starts) != 1 or len(ends) != 1:
         return UNKNOWN
@@ -86,7 +86,7 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
     if not start < end <= start + 1440:
         return UNKNOWN
     if not start <= current < end:
-        return None
+        return ("영업 시작 전" if current < start else "영업 종료") if include_closed else None
 
     def times(text: str) -> list[int]:
         """자정 이후 시각을 영업 시작일 기준으로 맞춘다."""
@@ -108,7 +108,7 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
         if not start <= left < right <= end:
             return UNKNOWN
         if left <= current < right:
-            return None
+            return "브레이크타임" if include_closed else None
         if right <= current:
             lower = max(lower, right)
         else:
@@ -117,7 +117,7 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
     for cutoff in orders:
         if lower <= cutoff <= upper:
             if current >= cutoff:
-                return None
+                return "주문 마감" if include_closed else None
             events.append((cutoff, "주문 마감"))
     alerts = [f"{kind} {v // 60 % 24:02}:{v % 60:02}까지 {v-current}분"
               for v, kind in sorted(events) if 0 < v - current <= 30]
@@ -126,17 +126,17 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
     return " · ".join(alerts) or "영업시간 내"
 
 
-def visit_label(match: RestaurantMatch, visit: datetime, takeout: bool) -> str | None:
+def visit_label(match: RestaurantMatch, visit: datetime, takeout: bool, include_closed: bool = False) -> str | None:
     """전날 심야 영업과 당일 시간표를 확인하고 제외 대상에는 값을 반환하지 않는다."""
     rows = [r for r in (match.get("hours") or []) if isinstance(r, dict)]
     today = _schedule(rows, visit.date())
     previous = _schedule(rows, visit.date() - timedelta(days=1))
     current = visit.hour * 60 + visit.minute
-    status = _status(today, current, takeout) if today else UNKNOWN
+    status = _status(today, current, takeout, include_closed) if today else UNKNOWN
     if previous and str(previous.get("익일종료")) == "1":
         ends = _minutes(str(previous.get("종료") or ""))
         if len(ends) == 1 and current < ends[0] < 1440:
-            status = _status(previous, current + 1440, takeout)
+            status = _status(previous, current + 1440, takeout, include_closed)
     if status is None:
         return None
     if match.get("hours_note", "").strip() and status != UNKNOWN:

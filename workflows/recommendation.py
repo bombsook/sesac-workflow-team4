@@ -5,10 +5,10 @@ from langgraph.graph import END, START, StateGraph
 
 from classifiers.query import ClassificationError, classify_preferences, classify_query
 from config.settings import SettingsError, get_settings
-from integrations.restaurants import RestaurantMatch, RestaurantSearchError, search_restaurants
+from integrations.restaurants import RestaurantMatch, RestaurantSearchError, find_restaurants_by_name, search_restaurants
 from integrations.weather import CurrentWeather, WeatherError, get_weather
 from services.menu_recommendation import MenuRecommendationError, recommend_menus, rank_candidates, within_budget
-from services.availability import available_matches, visit_time
+from services.availability import available_matches, visit_label, visit_time
 from services.search_sentence import SearchSentenceError, create_search_sentence
 
 KOREA_TIME = timezone(timedelta(hours=9))
@@ -117,36 +117,69 @@ def sentence_step(state: WorkflowState) -> dict:
     }
 
 
+def named_store_step(state: WorkflowState) -> dict:
+    """직접 지정한 매장은 영업시간 외에도 현재 상태와 정보를 반환한다."""
+    try:
+        queries = state["queries"]
+        matches = find_restaurants_by_name(queries[-1], menu_lookup=len(queries) == 1)
+        # 한정식은 일반 한식이나 단품 정식으로 대체하지 않는다.
+        strict_course = len(queries) == 1 and "".join(queries[-1].split()) == "한정식"
+        if not matches and strict_course:
+            return {"restaurants": [], "passed": True, "route": "direct",
+                    "response": "등록된 메뉴판에서 한정식을 확인하지 못했어요.",
+                    "nodes": ["메뉴판 조회"], "tools": ["식당 DB 조회"]}
+        if matches and matches[0].get("recommended_menu"):
+            available = available_matches(matches, visit_time(queries), False)
+            response = ""
+            if not available:
+                response = "일치하는 메뉴가 있지만 현재 도보 15분 이내에 방문 가능한 매장이 없어요."
+            return {"restaurants": available[:4], "passed": True, "response": response,
+                    "nodes": ["메뉴판 조회", "도보 및 영업시간 확인"], "tools": ["식당 DB 조회"],
+                    "route": "direct"}
+        if not matches:
+            return {"route": "classify"}
+        now = datetime.now(KOREA_TIME)
+        for match in matches:
+            current = visit_label(match, now, False, include_closed=True)
+            match["visit_label"] = "현재 " + str(current)
+        return {"restaurants": matches, "passed": True, "response": "",
+                "nodes": ["매장명 조회", "현재 영업상태 확인"], "tools": ["식당 DB 조회"],
+                "route": "direct"}
+    except RestaurantSearchError as exc:
+        return {"passed": False, "response": str(exc), "nodes": ["매장명 조회"],
+                "tools": ["식당 DB 조회"], "route": "error"}
+
+
 def restaurant_step(state: WorkflowState) -> dict:
     """검색 문장으로 식당을 찾고 화면에 전달한다."""
     nodes = state["nodes"] + ["식당 검색"]
     tools = state["tools"] + ["벡터 DB 검색"]
     try:
         sentence = state["search_sentence"]
-        # 전체 132곳을 대조해 벡터 순위가 낮은 전문점도 후보에 포함한다.
-        matches = search_restaurants(sentence, limit=132)
         try:
             visit = visit_time(state["queries"])
         except ValueError:
             return {"nodes": nodes, "tools": tools,
                     "response": state["response"] + "\n\n방문 날짜와 시각을 다시 확인해 주세요."}
         tools.append("도보 및 영업시간 확인")
-        matches = available_matches(matches, visit, state.get("takeout", False))
-        if not matches:
-            return {"nodes": nodes, "tools": tools,
-                    "response": state["response"] + "\n\n도보 15분 내에 추천할 곳이 없어요. 방문 시간이나 메뉴를 바꿔 주세요."}
-        if state.get("budget"):
-            tools.append("메뉴 가격 조회")
-            matches = within_budget(matches, state["budget"], state["takeout"], state["price_comparison"])
-            if not matches:
-                return {"nodes": nodes, "tools": tools,
-                        "response": state["response"] + "\n\n가격표에서 예산에 맞는 메뉴를 확인하지 못했어요."}
-        restaurants = rank_candidates(state["queries"], matches)
+        empty_reason = "도보 15분 내에 추천할 곳이 없어요. 방문 시간이나 메뉴를 바꿔 주세요."
+
+        def select(matches: list[RestaurantMatch]) -> list[RestaurantMatch]:
+            """전체 메뉴명과 시간표로 먼저 거른 뒤 상위 후보만 상세 조회한다."""
+            nonlocal empty_reason
+            matches = available_matches(matches, visit, state.get("takeout", False))
+            if matches and state.get("budget"):
+                tools.append("메뉴 가격 조회")
+                matches = within_budget(matches, state["budget"], state["takeout"], state["price_comparison"])
+                empty_reason = "가격표에서 예산에 맞는 메뉴를 확인하지 못했어요."
+            return rank_candidates(state["queries"], matches)
+
+        restaurants = search_restaurants(sentence, limit=10000, select=select)
     except RestaurantSearchError as exc:
         return {"nodes": nodes, "tools": tools, "response": state["response"] + f"\n\n{exc}"}
     if not restaurants:
         return {"nodes": nodes, "tools": tools,
-                "response": state["response"] + "\n\n식당 자료에서 확인하지 못했습니다. 음식이나 분위기를 바꿔 검색해 주세요."}
+                "response": state["response"] + "\n\n" + empty_reason}
     return {"nodes": nodes, "tools": tools, "candidates": restaurants}
 
 
@@ -166,7 +199,11 @@ builder = StateGraph(WorkflowState)
 builder.add_node("조건 판별", classify)
 builder.add_node("날씨 조회", weather_step)
 builder.add_node("검색 문장 생성", sentence_step)
-builder.add_edge(START, "조건 판별")
+builder.add_node("매장명 조회", named_store_step)
+builder.add_edge(START, "매장명 조회")
+builder.add_conditional_edges("매장명 조회",
+    lambda state: "end" if state.get("route") in ("direct", "error") else "classify",
+    {"end": END, "classify": "조건 판별"})
 builder.add_conditional_edges("조건 판별", lambda state: state["route"], {"weather": "날씨 조회", "error": END})
 builder.add_conditional_edges("날씨 조회", lambda state: state["route"], {"sentence": "검색 문장 생성", "error": END})
 builder.add_node("식당 검색", restaurant_step)
