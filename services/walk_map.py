@@ -59,17 +59,21 @@ MAP_TEMPLATE = """<!doctype html>
 <script>
 const data = __ROUTE_DATA__;
 const latLng = p => [p[1], p[0]];
-const map = L.map('map', {scrollWheelZoom: true}).setView(latLng(data.start), 16);
+const map = L.map('map', {scrollWheelZoom: true, wheelPxPerZoomLevel: 180, zoomSnap: 0.5}).setView(latLng(data.start), 16);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 }).addTo(map);
+function selectRoute(rank) {
+  window.parent.postMessage({type:'sesac:select-route',rank}, '*');
+}
 function pin(point,label,color,rank) {
   const icon = L.divIcon({className:'walk-pin',iconSize:[28,36],iconAnchor:[14,35],
     html:'<svg width="28" height="36" viewBox="0 0 28 36" aria-hidden="true"><path d="M14 35 C11 28 1 22 1 14 a13 13 0 1 1 26 0 c0 8-10 14-13 21Z" fill="'+color+'" stroke="white" stroke-width="2"/>' +(rank ? '<text x="14" y="19" text-anchor="middle" fill="white" font-size="14" font-weight="700">'+rank+'</text>' : '<circle cx="14" cy="14" r="4" fill="white"/>') +'</svg>'});
   const content = document.createElement('span');
   content.textContent = label;
-  L.marker(latLng(point),{icon,alt:label}).addTo(map)
+  const marker = L.marker(latLng(point),{icon,alt:label}).addTo(map)
     .bindTooltip(content,{permanent:!rank,direction:'right',offset:[12,-23],className:'route-label'});
+  if (rank) marker.on('click', () => selectRoute(rank));
 }
 const bounds = [latLng(data.start)];
 for (const route of data.routes) {
@@ -85,6 +89,13 @@ for (const route of data.routes) {
   if (line.length >= 2) {
     L.polyline(line,{color:route.color,weight:route.width,dashArray:route.dash,opacity:1,
       className:'rank-route-'+route.rank,interactive:false}).addTo(map);
+  }
+}
+for (const route of data.routes) {
+  const line = route.path.map(latLng);
+  if (line.length >= 2) {
+    L.polyline(line,{color:route.color,weight:16,opacity:0.001,
+      className:'route-hit-'+route.rank}).addTo(map).on('click', () => selectRoute(route.rank));
   }
 }
 pin(data.start,'출발 · 순헌관','#00866a',0);

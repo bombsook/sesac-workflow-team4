@@ -16,6 +16,7 @@ KOREA_TIME = timezone(timedelta(hours=9))
 
 class WorkflowState(TypedDict, total=False):
     budget: int
+    price_comparison: str
     takeout: bool
     is_solo: bool
     meal_time: str
@@ -48,28 +49,34 @@ def resolve_meal_time(choice: str, now: datetime | None = None) -> str:
 def classify(state: WorkflowState) -> dict:
     """혼밥 여부와 식사 시간대, 예산을 확인한다."""
     try:
-        get_settings()
+        settings = get_settings()
         is_solo, time_choice = classify_preferences("\n".join(state["queries"]))
         result = classify_query("\n".join(state["queries"]))
     except (ClassificationError, SettingsError) as exc:
         return {"route": "error", "response": f"조건을 판별하지 못했습니다: {exc}", "nodes": ["조건 판별"], "tools": [], "passed": False}
 
     text = ""
-    budget = result.budget_won
+    budget = result.budget_won if result.price_requested else 0
+    if result.price_requested and (result.price_confidence < settings.price_confidence_threshold or not budget):
+        return {"route": "error", "response": "가격 조건을 확실히 파악하지 못했어요. 인원과 1인당 예산 또는 총예산을 알려 주세요.",
+                "nodes": ["조건 판별"], "tools": [], "passed": False}
     if budget and result.total_budget:
         party_size = result.party_size or (1 if is_solo else 0)
         if not party_size:
-            budget = 0
-            text = "인원수가 없어 총예산을 1인당 가격으로 계산하지 못해 예산 조건을 적용하지 않았어요."
+            return {"route": "error", "response": "총예산을 1인당 가격으로 계산하려면 인원수를 알려 주세요.",
+                    "nodes": ["조건 판별"], "tools": [], "passed": False}
         else:
-            budget //= party_size
+            budget = ((budget + party_size - 1) // party_size if result.price_comparison == "at_least"
+                      else budget // party_size)
             if not budget:
-                text = "총예산을 인원수로 나누면 1인당 1원 미만이어서 예산 조건을 적용하지 않았어요."
+                return {"route": "error", "response": "1인당 가격이 1원 미만이에요. 예산을 다시 알려 주세요.",
+                        "nodes": ["조건 판별"], "tools": [], "passed": False}
     if budget:
         kind = "포장·배달" if result.takeout else "일반"
-        text = f"1인당 {budget:,}원 이하 · 1인 1메뉴 기준 · {kind} 메뉴판 기준 [도구]"
+        direction = "이상" if result.price_comparison == "at_least" else "이하"
+        text = f"1인당 {budget:,}원 {direction} · 1인 1메뉴 기준 · {kind} 메뉴판 기준 [도구]"
     return {
-        "budget": budget, "takeout": result.takeout, "is_solo": is_solo,
+        "budget": budget, "price_comparison": result.price_comparison, "takeout": result.takeout, "is_solo": is_solo,
         "meal_time": resolve_meal_time(time_choice),
         "route": "weather", "response": text,
         "nodes": ["조건 판별"], "tools": [], "passed": False,
@@ -130,7 +137,7 @@ def restaurant_step(state: WorkflowState) -> dict:
                     "response": state["response"] + "\n\n도보 15분 내에 추천할 곳이 없어요. 방문 시간이나 메뉴를 바꿔 주세요."}
         if state.get("budget"):
             tools.append("메뉴 가격 조회")
-            matches = within_budget(matches, state["budget"], state["takeout"])
+            matches = within_budget(matches, state["budget"], state["takeout"], state["price_comparison"])
             if not matches:
                 return {"nodes": nodes, "tools": tools,
                         "response": state["response"] + "\n\n가격표에서 예산에 맞는 메뉴를 확인하지 못했어요."}

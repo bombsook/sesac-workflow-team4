@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Literal
 
 from langchain_core.decisions import Choice, ChoiceAnswer, Noul, NoulAnswer
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -13,6 +14,9 @@ class QueryClassification(BaseModel):
     budget_won: int = Field(ge=0)
     total_budget: StrictBool
     takeout: StrictBool
+    price_requested: StrictBool
+    price_confidence: float = Field(ge=0, le=1)
+    price_comparison: Literal["at_most", "at_least"]
 
 
 SOLO_THRESHOLD = 0.5
