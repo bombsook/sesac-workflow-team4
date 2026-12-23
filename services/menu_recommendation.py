@@ -20,7 +20,8 @@ COLD_DISH = re.compile(r"냉면|냉우동|냉쌀국수|냉국|냉모밀|냉소�
 class Choice(BaseModel):
     restaurant_id: str
     evidence_index: int = Field(ge=0)
-    menu: str = Field(min_length=2, max_length=60)
+    menu_id: str | None = None
+    menu: str = Field(default="", max_length=120)
     reason: str = Field(min_length=2, max_length=220)
 
 
@@ -114,7 +115,7 @@ def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: i
                  if line.startswith(("메뉴 ", "업종 "))]
         score = 0
         for line in lines:
-            if any(len(term) >= 2 and term in line[3:] for term in terms):
+            if any(len(term) >= 2 and re.sub(r"\s+", "", term).casefold() in re.sub(r"\s+", "", line[3:]).casefold() for term in terms):
                 score = max(score, 6)
             if general:
                 for dish in re.findall(r"[가-힣]+", line[3:]):
@@ -149,10 +150,14 @@ def verify_choices(
         source = evidence[choice.evidence_index]
         if source["source_kind"] == "visitor" and "본문언급어_긍정여부미판정" in source["content"]:
             continue
-        menu = choice.menu.strip()
+        if choice.menu_id:
+            source = next((s for s in evidence if s.get("menu_id") == choice.menu_id), None)
+            if source is None:
+                continue
+        menu = source.get("menu_name") or choice.menu.strip()
         if source["source_kind"] == "price" and menu != source["menu_name"]:
             continue
-        occurrences = list(re.finditer(r"(?<![가-힣A-Za-z0-9])" + re.escape(menu), source["content"]))
+        occurrences = list(re.finditer(r"(?<![가-힣A-Za-z0-9])" + r"\s*".join(re.escape(c) for c in re.sub(r"\s+", "", menu)), source["content"]))
         if len(menu) < 2 or not occurrences:
             continue
         if warm:
@@ -185,7 +190,8 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
     """타임리에 후보 근거를 한 번에 전달해 추천 목록을 받는다."""
     evidence = [
         {"restaurant_id": item["restaurant_id"], "name": item["name"],
-         "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i}
+         "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i,
+                       "menu_id": source.get("menu_id"), "menu_name": source.get("menu_name")}
                       for i, source in enumerate(item.get("evidence", []))
                       if not (source["source_kind"] == "visitor" and "본문언급어_긍정여부미판정" in source["content"])]}
         for item in candidates if item.get("evidence")

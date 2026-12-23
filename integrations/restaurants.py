@@ -1,4 +1,4 @@
-﻿"""순헌관 주변 식당의 후기와 메뉴를 벡터 검색한다."""
+"""순헌관 주변 식당의 후기와 메뉴를 벡터 검색한다."""
 import json
 import os
 from typing import NotRequired, TypedDict
@@ -61,12 +61,13 @@ def _remote_matches(dsn: str, vector: list[float], limit: int) -> list[Restauran
         ), grouped AS (
             SELECT restaurant_id, jsonb_agg(jsonb_build_object(
                 'source_kind', source_kind, 'source_url', source_url,
+                'menu_id', chunk_id, 'menu_name', metadata->>'메뉴',
                 'content', CASE WHEN source_kind = 'menu'
                     THEN concat_ws(' ', '메뉴', metadata->>'메뉴', nullif(metadata->>'가격표시',''))
                     ELSE content END
             ) ORDER BY source_kind, rn) AS evidence
             FROM evidence
-            WHERE rn <= CASE source_kind WHEN 'menu' THEN 5 WHEN 'review' THEN 2 ELSE 1 END
+            WHERE source_kind = 'menu' OR rn <= CASE source_kind WHEN 'review' THEN 2 ELSE 1 END
             GROUP BY restaurant_id
         )
         SELECT p.restaurant_id, p.restaurant_name, p.content, p.source_url,
