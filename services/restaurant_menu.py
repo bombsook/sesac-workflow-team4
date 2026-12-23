@@ -29,7 +29,7 @@ def show_menu(restaurant_id: str, key: str) -> None:
         else:
             if saved:
                 st.dataframe(
-                    [{"메뉴": name, "가격": price, "구분": kind} for _, name, price, kind, _, _ in saved],
+                    [{"메뉴": name, "가격": price} for _, name, price, _, _, _ in saved],
                     hide_index=True, width="stretch",
                 )
                 dates = sorted({date for *_, date in saved if date and date != "미확인"})
