@@ -87,7 +87,7 @@ for (const route of data.routes) {
 for (const route of data.routes) {
   const line = route.path.map(latLng);
   if (line.length >= 2) {
-    L.polyline(line,{color:route.color,weight:route.width,dashArray:route.dash,opacity:1,
+    L.polyline(line,{color:route.color,weight:route.selected ? 10 : route.width,dashArray:route.dash,opacity:route.selected || !data.routes.some(r => r.selected) ? 1 : .38,
       className:'rank-route-'+route.rank,interactive:false}).addTo(map);
   }
 }
@@ -102,13 +102,18 @@ pin(data.start,'출발 · 순헌관','#00866a',0);
 for (const route of data.routes) {
   if(route.end) pin(route.end,route.rank+'번 · '+route.name,route.color,route.rank);
 }
-if(bounds.length>1) {
+const selected = data.routes.find(r => r.selected);
+if (selected && (selected.path.length || selected.end)) {
+  const focus = [latLng(data.start), ...selected.path.map(latLng)];
+  if (selected.end) focus.push(latLng(selected.end));
+  map.fitBounds(L.latLngBounds(focus), {padding:[45,45],maxZoom:18});
+} else if(bounds.length>1) {
   map.fitBounds(L.latLngBounds(bounds),{paddingTopLeft:[32,39],paddingBottomRight:[52,38],maxZoom:18});
 }
 </script></body></html>"""
 
 
-def _map_html(ranked_routes: list[tuple[int, WalkRoute]]) -> str:
+def _map_html(ranked_routes: list[tuple[int, WalkRoute]], selected_id: str | None = None) -> str:
     """후보별 경로와 순번을 지도 한 장에 담는다."""
     map_routes = []
     for rank, route in ranked_routes:
@@ -116,6 +121,7 @@ def _map_html(ranked_routes: list[tuple[int, WalkRoute]]) -> str:
         endpoints = route.get("pins", [])
         map_routes.append({
             "rank": rank,
+            "selected": route["id"] == selected_id,
             "name": route["name"],
             "color": color,
             "dash": dash,
