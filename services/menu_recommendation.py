@@ -1,11 +1,11 @@
-"""Solar가 선택한 메뉴를 저장된 식당 근거와 대조한다."""
+"""타임리가 선택한 메뉴를 저장된 식당 근거와 대조한다."""
 import json
 import logging
 import re
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_upstage import ChatUpstage
+from integrations.timely_chat import timely_chat
 from pydantic import BaseModel, Field
 
 from integrations.restaurants import RestaurantMatch, menu_prices
@@ -161,7 +161,7 @@ def verify_choices(
 
 
 def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> list[RestaurantMatch]:
-    """Solar에 후보 근거를 한 번에 전달해 추천 목록을 받는다."""
+    """타임리에 후보 근거를 한 번에 전달해 추천 목록을 받는다."""
     evidence = [
         {"restaurant_id": item["restaurant_id"], "name": item["name"],
          "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i}
@@ -172,14 +172,14 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
         return []
     try:
         prompt = PROMPT.read_text(encoding="utf-8-sig")
-        model = ChatUpstage(model="solar-pro4", temperature=0, timeout=40, max_retries=1)
-        result = model.with_structured_output(MenuChoices).invoke([
+        model = timely_chat(timeout=40, max_retries=1)
+        result = model.with_structured_output(MenuChoices, method="function_calling").invoke([
             SystemMessage(content=prompt),
             HumanMessage(content=json.dumps({"queries": queries, "general_warm_broth": wants_general_broth(queries), "restaurants": evidence}, ensure_ascii=False)),
         ])
         if not isinstance(result, MenuChoices):
             raise ValueError("구조화 응답을 확인할 수 없습니다.")
     except Exception as exc:
-        LOGGER.warning("Solar 메뉴 판단 실패 (%s)", type(exc).__name__)
+        LOGGER.warning("타임리 메뉴 판단 실패 (%s)", type(exc).__name__)
         raise MenuRecommendationError("메뉴 조건을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.") from exc
     return verify_choices(queries, candidates, result.choices)

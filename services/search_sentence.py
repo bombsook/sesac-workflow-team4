@@ -3,7 +3,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_upstage import ChatUpstage
+from integrations.timely_chat import timely_chat
 from pydantic import BaseModel, Field
 
 from integrations.weather import CurrentWeather
@@ -22,8 +22,8 @@ def create_search_sentence(queries: list[str], weather: CurrentWeather) -> str:
     try:
         system_prompt = prompt_path.read_text(encoding="utf-8")
         data = {"queries": queries, "current_weather": {**asdict(weather), "description": weather.description}}
-        model = ChatUpstage(model="solar-pro4", temperature=0, timeout=20, max_retries=0)
-        generator = model.with_structured_output(SearchSentence)
+        model = timely_chat(timeout=20, max_retries=0)
+        generator = model.with_structured_output(SearchSentence, method="function_calling")
         result = generator.invoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=json.dumps(data, ensure_ascii=False)),
