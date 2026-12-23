@@ -131,6 +131,8 @@ def verify_choices(
         if choice.evidence_index >= len(evidence):
             continue
         source = evidence[choice.evidence_index]
+        if source["source_kind"] == "visitor" and "본문언급어_긍정여부미판정" in source["content"]:
+            continue
         menu = choice.menu.strip()
         if source["source_kind"] == "price" and menu != source["menu_name"]:
             continue
@@ -165,7 +167,8 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
     evidence = [
         {"restaurant_id": item["restaurant_id"], "name": item["name"],
          "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i}
-                      for i, source in enumerate(item.get("evidence", []))]}
+                      for i, source in enumerate(item.get("evidence", []))
+                      if not (source["source_kind"] == "visitor" and "본문언급어_긍정여부미판정" in source["content"])]}
         for item in candidates if item.get("evidence")
     ]
     if not evidence:
