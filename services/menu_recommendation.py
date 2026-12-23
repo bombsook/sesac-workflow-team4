@@ -73,14 +73,23 @@ def within_budget(matches: list[RestaurantMatch], limit_won: int, takeout: bool,
     eligible: dict[str, list[dict]] = {}
     counts: dict[str, int] = {}
     for key, name, price, kind, url, date in menu_prices():
-        if kind != ("포장·배달" if takeout else "일반"):
+        expected_kind = "포장·배달" if takeout else "일반"
+        # 기존 자료는 지점 ID가 일치하는 매장 메뉴판 출처가 있을 때만 일반 메뉴로 취급한다.
+        verified_dine_in = kind == "기존자료" and not takeout and re.fullmatch(
+            rf"https://(?:pcmap|m)\.place\.naver\.com/restaurant/{re.escape(key.removeprefix('naver-'))}/menu/list/?",
+            url,
+        )
+        if kind != expected_kind and not verified_dine_in:
             continue
-        amounts = re.fullmatch(r"([\d,]+~)?([\d,]+)원", price)
+        amount = r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)"
+        amounts = re.fullmatch(rf"({amount})(?:\s*원?\s*[~～–-]\s*({amount}))?\s*원", price.strip())
         if not amounts:
             continue
+        lower = int(amounts[1].replace(",", ""))
+        upper = int((amounts[2] or amounts[1]).replace(",", ""))
+        if upper < lower:
+            continue
         counts[key] = counts.get(key, 0) + 1
-        lower = int((amounts[1] or amounts[2]).rstrip("~").replace(",", ""))
-        upper = int(amounts[2].replace(",", ""))
         if (comparison == "at_most" and upper > limit_won) or (comparison == "at_least" and lower < limit_won):
             continue
         eligible.setdefault(key, []).append({
