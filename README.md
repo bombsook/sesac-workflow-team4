@@ -14,19 +14,17 @@
 
 현재 코드에는 조건 판별, 추가 질문, 날씨 조회, 검색 문장 생성, 식당 검색과 출처 표시가 구현되어 있습니다. 답변 아래에서 지난 노드와 호출한 도구를 확인할 수 있습니다. 예시는 사용 흐름을 설명하기 위한 것이며 테스트는 아직 진행하지 않았습니다.
 
-공동 DB 없이도 저장된 약도와 76곳의 수집 가격표를 볼 수 있습니다. 저장 가격표가 없는 매장은 네이버 공개 메뉴판을 조회합니다.
+식당 검색과 메뉴 조회에는 공동 Supabase 연결이 필요합니다. 약도 경로는 저장소의 자료를 사용합니다.
 
-**로컬 검색 범위**는 순헌관 주변 식당 132곳의 소개 132건과 후기 34건입니다. 날씨는 설정된 좌표를 기준으로 조회합니다. 자료 밖 지역 판별과 제외 조건 처리는 추가 검증이 필요합니다. 실제 좌석과 영업시간은 방문 전 식당의 공식 안내를 확인해 주세요.
+**검색 범위**는 순헌관 주변 매장 132곳입니다. 실제 좌석과 영업시간은 방문 전 식당의 공식 안내를 확인해 주세요.
 
-공동 Supabase를 설정하면 도보 15분 이내 매장 132곳과 후기 34편의 벡터를 조회합니다. 식당 검색에서 후보가 나오면 메뉴 적합도를 추가로 판단합니다.
+V2의 매장별 종합 프로필로 검색하고 메뉴와 후기를 바탕으로 후보의 적합도를 판단합니다.
 
 ### 추천 매장 메뉴와 가격
 
 - “3명이 총 3만원으로 따뜻한 국물”은 1인당 10,000원으로 계산합니다. 별도 표시가 없으면 1인 기준입니다. 메뉴 한 개씩 주문하는 경우를 기준으로 가격 범위는 최댓값을 적용합니다.
-- 예산을 지정하면 공동 DB의 `public.soonhun_menu_prices`에서 가격이 확인된 메뉴만 비교합니다. 포장·배달은 따로 요청했을 때만 해당 가격표를 사용합니다. 가격 자료가 없는 매장은 예산 검색에서 제외합니다.
-- 메뉴·가격 보기에서 수집일과 전체 저장 메뉴를 확인할 수 있습니다. 저장된 가격표가 없으면 Chrome으로 네이버 플레이스 메뉴판을 조회하고 10분 동안 재사용합니다.
-
-Chrome이 없는 환경에서는 `uv run playwright install chromium`으로 브라우저를 준비할 수 있습니다. 메뉴판에 접근할 수 없는 경우에는 원본 링크를 표시합니다.
+- 예산을 지정하면 V2에서 가격이 확인된 일반 메뉴를 비교합니다. 포장·배달은 따로 요청했을 때만 해당 가격표를 사용합니다. 자료구분이 기존자료인 메뉴는 예산 검색에서 제외합니다.
+- 메뉴·가격 보기에서 V2에 저장된 메뉴와 수집일, 출처를 확인할 수 있습니다. 가격이 없으면 가격 미확인으로 표시하고, 저장된 메뉴가 없으면 네이버 플레이스 링크를 안내합니다.
 
 ## 2. 시스템 구성
 
@@ -40,7 +38,7 @@ Chrome이 없는 환경에서는 `uv run playwright install chromium`으로 브�
 | 조건 판별과 검색 문장 생성 | Solar, ChatUpstage | [classifiers](classifiers/), [services](services/), [prompts](prompts/) |
 | 실행 순서와 분기 | LangGraph StateGraph | [workflows](workflows/) |
 | 현재 날씨 | Open-Meteo | [weather.py](integrations/weather.py) |
-| 식당 검색 | Bekko 임베딩, NumPy 또는 Supabase pgvector | [restaurants.py](integrations/restaurants.py), [식당 자료](data/restaurant_vectors.json) |
+| 식당 검색 | Upstage Solar Embedding 2, Supabase pgvector | [restaurants.py](integrations/restaurants.py) |
 
 ## 3. 로컬 실행 방법
 
@@ -59,9 +57,9 @@ uv sync
 | `UPSTAGE_API_KEY` | 필수 | Solar로 입력을 판별하고 검색 문장을 생성합니다. |
 | `WEATHER_LATITUDE`, `WEATHER_LONGITUDE` | 선택 | 날씨 조회 위도와 경도입니다. 기본 위치는 서울입니다. |
 | `CONCEPT_THRESHOLD`, `PARTY_THRESHOLD` | 선택 | 선택 기준과 인원 정보의 판별 기준값입니다. 각각 기본 0.7이며 0 초과 1 이하로 설정합니다. |
-| `SOONHUN_SUPABASE_DB_URL` | 선택 | 설정하면 식당 자료가 적재된 공동 Supabase를 조회합니다. 생략하면 로컬 JSON을 사용합니다. |
+| `SOONHUN_SUPABASE_DB_URL` | 필수 | 식당 검색과 메뉴 조회에 사용하는 공동 Supabase 읽기 전용 접속 문자열입니다. |
 
-기본 실행에는 별도 문서 적재가 필요하지 않습니다. 검색용 벡터가 저장소에 포함되어 있습니다. 로컬 예제와 공동 DB 모두 질문을 Upstage Solar Embedding 2 API로 변환하므로 UPSTAGE_API_KEY와 인터넷 연결이 필요합니다. 문서는 passage, 질문은 query 모델로 각각 1,024차원 벡터를 만듭니다. 공동 DB의 soonhun_solar_chunks 뷰는 원문과 일치하는 벡터만 조회합니다. 원문을 추가하거나 변경하면 soonhun_solar_vectors에 해당 청크의 새 벡터와 본문 MD5를 함께 갱신합니다.
+검색 자료는 공동 DB의 `public.soonhun_chunks_v2`에 저장되어 있어 별도 적재가 필요하지 않습니다. 질문을 1,024차원 벡터로 변환하려면 `UPSTAGE_API_KEY`와 인터넷 연결이 필요합니다.
 
 ```powershell
 uv run streamlit run app.py
