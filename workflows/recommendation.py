@@ -8,6 +8,7 @@ from config.settings import SettingsError, get_settings
 from integrations.restaurants import RestaurantMatch, RestaurantSearchError, search_restaurants
 from integrations.weather import CurrentWeather, WeatherError, get_weather
 from services.menu_recommendation import MenuRecommendationError, recommend_menus, rank_candidates, within_budget
+from services.availability import available_matches, visit_time
 from services.search_sentence import SearchSentenceError, create_search_sentence
 
 KOREA_TIME = timezone(timedelta(hours=9))
@@ -124,6 +125,16 @@ def restaurant_step(state: WorkflowState) -> dict:
         sentence = state["search_sentence"]
         # 전체 132곳을 대조해 벡터 순위가 낮은 전문점도 후보에 포함한다.
         matches = search_restaurants(sentence, limit=132)
+        try:
+            visit = visit_time(state["queries"])
+        except ValueError:
+            return {"nodes": nodes, "tools": tools,
+                    "response": state["response"] + "\n\n방문 날짜와 시각을 다시 확인해 주세요."}
+        tools.append("도보 및 영업시간 확인")
+        matches = available_matches(matches, visit, state.get("takeout", False))
+        if not matches:
+            return {"nodes": nodes, "tools": tools,
+                    "response": state["response"] + "\n\n도보 15분 내에 추천할 곳이 없어요. 방문 시간이나 메뉴를 바꿔 주세요."}
         if state.get("budget"):
             tools.append("메뉴 가격 조회")
             matches = within_budget(matches, state["budget"], state["takeout"], state["price_comparison"])
