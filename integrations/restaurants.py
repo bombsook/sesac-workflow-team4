@@ -105,18 +105,21 @@ def search_restaurants(sentence: str, limit: int = 3) -> list[RestaurantMatch]:
 
 
 def menu_prices(restaurant_id: str | None = None) -> list[tuple]:
-    """공동 DB에서 매장별 공개 가격표와 출처를 가져온다."""
+    """V2 메뉴 근거에서 매장별 메뉴와 가격, 출처를 가져온다."""
     import psycopg
 
-    dsn = os.getenv("SOONHUN_SUPABASE_DB_URL")
+    dsn = os.getenv("SOONHUN_SUPABASE_DB_URL", "").strip()
     if not dsn:
-        return []
+        raise RestaurantSearchError("식당 DB 연결 설정이 없습니다.")
     sql = """
-        SELECT restaurant_id, menu_name, price_label, menu_type, source_url, collected_on
-        FROM public.soonhun_menu_prices
+        SELECT DISTINCT restaurant_id, metadata->>'메뉴' AS menu_name,
+               COALESCE(NULLIF(trim(metadata->>'가격표시'), ''), '가격 미확인') AS price_label,
+               metadata->>'자료구분' AS menu_type, source_url, metadata->>'수집일' AS collected_on
+        FROM public.soonhun_chunks_v2
+        WHERE source_kind = 'menu' AND NULLIF(trim(metadata->>'메뉴'), '') IS NOT NULL
     """
     if restaurant_id:
-        sql += " WHERE restaurant_id = %s"
+        sql += " AND restaurant_id = %s"
     try:
         with psycopg.connect(dsn, connect_timeout=8, options="-c statement_timeout=8000") as conn:
             return conn.execute(sql + " ORDER BY restaurant_id, menu_name, price_label",

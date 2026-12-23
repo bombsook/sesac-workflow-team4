@@ -8,11 +8,11 @@
 
 ## 2. 식당 자료
 
-[식당 검색 데이터](data/restaurant_vectors.json)에는 식당 132곳의 소개 132건과 후기 34건이 들어 있다. 검색 단위는 총 166개이며 각 항목에 식당 식별자, 자료 유형, 본문, 원본 URL과 임베딩 벡터를 저장한다.
+공동 DB의 `public.soonhun_chunks_v2`에는 매장 프로필 132건, 메뉴 1,371건, 방문자 평가 1,210건, 블로그 후기 34건이 들어 있다.
 
 - 출처는 각 항목의 `source_url`에서 확인한다. 다이닝코드 등 원문과 대조할 때 사용한다.
 - 수집 방법과 수집일은 담당자 확인 후 기재한다.
-- 기본 검색은 저장소의 JSON을 사용한다. 공동 DB 접속 설정이 있으면 Supabase의 `public.soonhun_solar_chunks`를 조회한다.
+- 식당과 메뉴는 로컬 실행과 배포 환경 모두 공동 DB에서 조회한다. 지도 경로만 로컬 JSON을 사용한다.
 
 ## 3. 질문 유형
 
@@ -35,7 +35,7 @@
 
 ### 식당 검색
 
-[식당 검색 모듈](integrations/restaurants.py)은 검색 문장을 Upstage Solar Embedding 2의 query 모델로 1,024차원 벡터로 변환한다. 로컬에서는 NumPy로, 공동 DB에서는 pgvector로 유사도를 비교한다. 한 식당의 여러 후기가 상위 결과를 차지하지 않도록 식당마다 가장 가까운 자료 한 건을 고르고 최대 3곳을 반환한다.
+[식당 검색 모듈](integrations/restaurants.py)은 검색 문장을 Upstage Solar Embedding 2로 1,024차원 벡터로 변환한다. pgvector로 매장별 프로필과의 코사인 거리를 계산하고 같은 매장의 메뉴와 후기 근거를 함께 반환한다. 최종 추천은 최대 3곳이다.
 
 현재 검색 구현은 팀 규칙에 명시된 UpstageEmbeddings와 PGVectorStore 구성과 차이가 있어 팀 협의가 필요하다.
 
@@ -57,7 +57,7 @@
 사용자 ↔ Streamlit 채팅 화면 ↔ LangGraph
                               ├─ Solar · 입력 판별과 검색 문장 생성
                               ├─ Open-Meteo · 현재 날씨 조회
-                              └─ 식당 검색 · 로컬 JSON 또는 Supabase
+                              └─ 식당 검색 · Supabase V2
 ```
 
 Streamlit은 추가 질문에 필요한 이전 입력을 보관하고, 답변 아래에 지난 노드와 호출한 도구를 표시한다. 배포 대상은 Streamlit Community Cloud다.
