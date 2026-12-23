@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from services.response import make_response
 from services.restaurant_menu import show_menu
+from services.walk_map import select_walk, show_walk_map, walk_routes
 
 
 st.title("상황에 맞는 식당 찾기")
@@ -28,6 +29,9 @@ if "pending_queries" not in st.session_state:
     st.session_state.pending_queries = []
 
 
+walk_map_container = st.container()
+
+
 def show_message(message: dict, message_index: int) -> None:
     """채팅과 추천 매장의 메뉴를 표시한다."""
     with st.chat_message(message["role"]):
@@ -48,6 +52,9 @@ def show_message(message: dict, message_index: int) -> None:
                         st.caption(" · ".join(f"[출처 {i}]({url})" for i, url in enumerate(links, 1)))
                     restaurant_id = match["restaurant_id"]
                     show_menu(restaurant_id, key=f"menu-{message_index}-{restaurant_id}")
+                    if restaurant_id in walk_routes():
+                        st.button("지도에서 약도 보기", key=f"walk-{message_index}-{restaurant_id}",
+                                  on_click=select_walk, args=(restaurant_id,))
             nodes = " → ".join(message.get("nodes", [])) or "없음"
             tools = ", ".join(message.get("tools", [])) or "없음"
             st.caption(f"지난 노드: {nodes} | 호출한 도구: {tools}")
@@ -63,6 +70,17 @@ if query and query.strip():
     result = make_response(queries)
     st.session_state.pending_queries = [] if result["passed"] else queries
     assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", [])}
+    if assistant_message["restaurants"]:
+        select_walk("")
     for message in (user_message, assistant_message):
         st.session_state.messages.append(message)
         show_message(message, len(st.session_state.messages) - 1)
+
+
+latest_recommendations = next(
+    (message["restaurants"] for message in reversed(st.session_state.messages)
+     if message.get("restaurants")),
+    [],
+)
+with walk_map_container:
+    show_walk_map([match["restaurant_id"] for match in latest_recommendations])
