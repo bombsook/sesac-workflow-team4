@@ -21,6 +21,7 @@ dependencies = [
     "requests>=2.34.2",
     "sentence-transformers==6.3.0",
     "transformers==5.17.0",
+    "playwright>=1.66.1",
 ]
 
 [tool.uv]
