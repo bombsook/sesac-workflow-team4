@@ -19,16 +19,12 @@ MEAL_BACKGROUNDS = {
 
 
 st.set_page_config(layout="wide")
-with st.container(key="page_header"):
-    st.caption("순헌관 주변 · 식당 찾기")
-    st.title("오늘은 어디서 먹을까요?")
-    st.write("먹고 싶은 음식이나 가고 싶은 카페의 분위기를 알려 주세요.")
 
 env_path = Path(__file__).resolve().parent / ".env"
 if env_path.is_file():
     load_dotenv(env_path)
 try:
-    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "SOONHUN_SUPABASE_DB_URL"):
+    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "SOONHUN_SUPABASE_DB_URL", "PRICE_CONFIDENCE_THRESHOLD"):
         if not os.environ.get(name) and name in st.secrets:
             os.environ[name] = str(st.secrets[name])
 except FileNotFoundError:
@@ -64,30 +60,20 @@ st.html("""
             padding-top: 2.5rem;
             padding-bottom: 1rem;
         }
-        .st-key-page_header {
-            border-bottom: 1px solid #e0e3e8;
-            padding-bottom: 1.25rem;
-            margin-bottom: 1rem;
-        }
-        .st-key-page_header h1 {
-            color: #171b23;
-            font-size: clamp(1.6rem, 2.4vw, 2.15rem);
-            font-weight: 700;
-            letter-spacing: -0.045em;
-            padding: 0;
-        }
-        .st-key-page_header p { color: #68717f; }
-        .st-key-page_header [data-testid="stCaptionContainer"] p {
-            color: #3167cf;
-            font-size: 0.78rem;
-            font-weight: 700;
-            letter-spacing: 0.02em;
-        }
         .st-key-map_panel, .st-key-search_form {
             background: #ffffff;
             border: 1px solid #e2e5ea;
             border-radius: 14px;
             box-shadow: 0 2px 8px rgba(30, 39, 54, 0.04);
+        }
+        .st-key-search_form {
+            position: fixed;
+            left: 50%;
+            bottom: max(1rem, env(safe-area-inset-bottom));
+            z-index: 1000;
+            width: min(720px, calc(100vw - 2rem));
+            transform: translateX(-50%);
+            box-shadow: 0 10px 32px rgba(30, 39, 54, 0.22);
         }
         .st-key-map_panel { padding: 1.15rem; }
         .st-key-map_panel h3, .st-key-results_content h3 {
@@ -104,7 +90,7 @@ st.html("""
         }
         .st-key-search_form [data-testid="stForm"] {
             border: 0;
-            padding: 1.15rem;
+            padding: 0.85rem 0.9rem 0.3rem;
             background: transparent;
         }
         .st-key-search_form label p { color: #303743; font-weight: 650; }
@@ -125,7 +111,7 @@ st.html("""
         }
         .st-key-search_form button[kind="primaryFormSubmit"]:hover { background: #1e52b7; }
         .st-key-menu_suggestions {
-            padding: 0 1.15rem 1.15rem;
+            padding: 0 0.9rem 0.8rem;
         }
         .st-key-menu_suggestions [data-testid="stCaptionContainer"] p {
             color: #78818e;
@@ -149,6 +135,11 @@ st.html("""
             border-radius: 10px;
             box-shadow: 0 1px 3px rgba(30, 39, 54, 0.04);
         }
+        [class*="st-key-restaurant_card_"].route-highlight {
+            outline: 3px solid #2864d8;
+            outline-offset: 2px;
+            box-shadow: 0 4px 18px rgba(40, 100, 216, 0.25);
+        }
         [class*="st-key-restaurant_card_"] p { color: #333b46; }
         [class*="st-key-restaurant_card_"] strong { color: #1d2531; }
         [class*="st-key-restaurant_card_"] a { color: #3167cf; }
@@ -167,18 +158,44 @@ st.html("""
             border-radius: 8px;
         }
         .st-key-results_content [data-testid="stText"] { color: #414a57; }
-        .st-key-results_content { overscroll-behavior-y: contain; }
+        .st-key-results_content {
+            background: #ffffff;
+            border: 1px solid #e2e5ea;
+            border-radius: 14px;
+            padding: 1rem 1.25rem 10rem;
+            overscroll-behavior-y: contain;
+        }
         @media (min-width: 768px) {
             .st-key-map_panel [data-testid="stElementContainer"]:has(> iframe) {
-                height: clamp(300px, calc(100vh - 350px), 1200px) !important;
-                flex-basis: clamp(300px, calc(100vh - 350px), 1200px) !important;
+                height: clamp(300px, calc(100vh - 175px), 1200px) !important;
+                flex-basis: clamp(300px, calc(100vh - 175px), 1200px) !important;
             }
             .st-key-map_panel iframe { height: 100% !important; }
             body:has(.st-key-map_panel) .st-key-search_panel [data-testid="stLayoutWrapper"]:has(> .st-key-results_content) {
-                height: clamp(260px, calc(100vh - 520px), 900px) !important;
-                flex-basis: clamp(260px, calc(100vh - 520px), 900px) !important;
+                height: clamp(260px, calc(100vh - 65px), 1200px) !important;
+                flex-basis: clamp(260px, calc(100vh - 65px), 1200px) !important;
             }
             body:has(.st-key-map_panel) .st-key-results_content { height: 100% !important; }
+        }
+        @media (max-width: 767px) {
+            [data-testid="stHorizontalBlock"]:has(.st-key-map_panel):has(.st-key-search_panel) {
+                flex-direction: column-reverse;
+            }
+            .st-key-search_form [data-testid="stHorizontalBlock"] {
+                flex-wrap: nowrap;
+            }
+            .st-key-search_form [data-testid="stColumn"] {
+                min-width: 0 !important;
+            }
+            .st-key-menu_suggestions button {
+                padding: 0.3rem 0.25rem;
+                font-size: 0.72rem;
+            }
+            .st-key-menu_suggestions button p {
+                white-space: normal;
+                word-break: keep-all;
+                line-height: 1.2;
+            }
         }
         @keyframes map_enter {
             from { opacity: 0; transform: translateX(-28px); }
@@ -189,28 +206,9 @@ st.html("""
             to { opacity: 1; transform: translateX(0); }
         }
         .st-key-map_panel { animation: map_enter 0.55s ease-out; }
-        .st-key-search_panel { animation: results_enter 0.55s ease-out; }
-        .st-key-page_header, .st-key-map_panel, .st-key-results_content {
-            transition: filter 0.25s ease;
-        }
-        body:not(:has(.st-key-map_panel)):has(.st-key-search_form:focus-within) .st-key-page_header,
-        body:not(:has(.st-key-map_panel)):has(.st-key-search_form:focus-within) .st-key-results_content {
-            filter: blur(6px);
-        }
-        body:not(:has(.st-key-map_panel)) .st-key-search_form:focus-within {
-            position: fixed;
-            z-index: 999;
-            top: 50%;
-            left: 50%;
-            width: min(600px, calc(100vw - 32px));
-            transform: translate(-50%, -50%);
-            background: #ffffff;
-            border-radius: 12px;
-            box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55), 0 12px 40px rgba(0, 0, 0, 0.2);
-        }
+        .st-key-results_content { animation: results_enter 0.55s ease-out; }
         @media (prefers-reduced-motion: reduce) {
-            .st-key-map_panel, .st-key-search_panel { animation: none; }
-            .st-key-page_header, .st-key-map_panel, .st-key-results_content { transition: none; }
+            .st-key-map_panel, .st-key-results_content { animation: none; }
         }
         </style>
     """)
@@ -224,19 +222,39 @@ if has_results:
                 url("data:image/png;base64,{background}") center / cover fixed no-repeat; }}
             [data-testid="stAppViewContainer"] {{ background: transparent; }}
             [data-testid="stHeader"] {{ background: transparent; }}
-            .st-key-page_header, .st-key-results_content {{
-                background: #ffffff;
-                border: 1px solid #e2e5ea;
-                border-radius: 14px;
-                padding: 1rem 1.25rem;
-            }}
             </style>
         """)
-    map_column, search_column = st.columns([1.12, 0.88], gap="medium")
-    with map_column:
-        map_panel = st.container(key="map_panel")
-else:
-    _, search_column, _ = st.columns([1, 2, 1])
+st.html("""
+    <script>
+    (() => {
+        if (window.sesacRouteHandler) window.removeEventListener('message', window.sesacRouteHandler);
+        window.sesacRouteHandler = (event) => {
+            const map = document.querySelector('.st-key-map_panel iframe');
+            const rank = event.data?.rank;
+            if (!map || event.source !== map.contentWindow || event.data?.type !== 'sesac:select-route'
+                    || !Number.isInteger(rank) || rank < 1 || rank > 3) return;
+            const panel = document.querySelector('.st-key-results_content');
+            const cards = panel?.querySelectorAll('[class*="st-key-restaurant_card_"]');
+            const card = cards?.[rank - 1];
+            if (!card) return;
+            cards.forEach(item => item.classList.remove('route-highlight'));
+            card.classList.add('route-highlight');
+            clearTimeout(window.sesacRouteHighlightTimer);
+            window.sesacRouteHighlightTimer = setTimeout(() => card.classList.remove('route-highlight'), 4000);
+            const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+            const panelRect = panel.getBoundingClientRect();
+            panel.scrollTo({top: panel.scrollTop + card.getBoundingClientRect().top - panelRect.top - 16, behavior});
+            if (panelRect.bottom <= 0 || panelRect.top >= window.innerHeight) {
+                panel.scrollIntoView({behavior, block: 'center'});
+            }
+        };
+        window.addEventListener('message', window.sesacRouteHandler);
+    })();
+    </script>
+""", unsafe_allow_javascript=True)
+map_column, search_column = st.columns([0.9, 1.1], gap="medium")
+with map_column:
+    map_panel = st.container(key="map_panel")
 
 with search_column:
     search_panel = st.container(key="search_panel")
@@ -250,12 +268,15 @@ def select_suggestion(suggestion: str) -> None:
 
 
 with search_panel:
+    results_region = st.container(key="results_region")
     with st.container(key="search_form"):
         with st.form(f"restaurant_search_{st.session_state.search_count}", clear_on_submit=True):
-            query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="예: 3명이 총 3만원으로 따뜻한 국물 먹고 싶어요.", autocomplete="off")
-            submitted = st.form_submit_button("식당 검색", type="primary")
+            input_column, button_column = st.columns([4, 1.2], gap="small", vertical_alignment="bottom")
+            with input_column:
+                query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="오늘, 뭐 먹고 어디 갈까요?", autocomplete="off", label_visibility="collapsed")
+            with button_column:
+                submitted = st.form_submit_button("검색", type="primary", width="stretch")
         with st.container(key="menu_suggestions"):
-            st.caption("이런 검색은 어때요?")
             menu_columns = st.columns(len(SEARCH_SUGGESTIONS), gap="small")
             for column, suggestion in zip(menu_columns, SEARCH_SUGGESTIONS):
                 with column:
@@ -366,29 +387,28 @@ def loading_screen() -> str:
     """
 
 
-if has_results:
-    latest_recommendations = next(
-        (message["restaurants"] for message in reversed(st.session_state.messages)
-         if message.get("restaurants")),
-        [],
-    )
-    routes = walk_routes()
-    ranked_routes = []
-    for rank, match in enumerate(latest_recommendations[:3], 1):
-        detail_id = catalog_id(match["restaurant_id"], match["name"])
-        if detail_id in routes:
-            ranked_routes.append((rank, routes[detail_id]))
+latest_recommendations = next(
+    (message["restaurants"] for message in reversed(st.session_state.messages)
+     if message.get("restaurants")),
+    [],
+)
+routes = walk_routes()
+ranked_routes = []
+for rank, match in enumerate(latest_recommendations[:3], 1):
+    detail_id = catalog_id(match["restaurant_id"], match["name"])
+    if detail_id in routes:
+        ranked_routes.append((rank, routes[detail_id]))
 
-    with map_panel:
-        st.subheader("순헌관 주변 지도")
-        st.iframe(_map_html(ranked_routes), height=550, alt="순헌관 출발과 순위별 추천 도보 경로")
-        if ranked_routes:
-            st.caption("경로와 도보 정보는 네이버 지도 조회 결과를 사용합니다. [도구]")
-        if len(ranked_routes) < len(latest_recommendations[:3]):
-            st.caption("경로 자료가 있는 후보만 지도에 표시해요.")
+with map_panel:
+    st.subheader("순헌관 주변 지도")
+    st.iframe(_map_html(ranked_routes), height=550, alt="순헌관 출발과 순위별 추천 도보 경로")
+    if ranked_routes:
+        st.caption("경로와 도보 정보는 네이버 지도 조회 결과를 사용합니다. [도구]")
+    if len(ranked_routes) < len(latest_recommendations[:3]):
+        st.caption("경로 자료가 있는 후보만 지도에 표시해요.")
 
 
-with search_panel:
+with results_region:
     selected_query = st.session_state.pop("quick_query", "")
     search_query = selected_query or (query.strip() if submitted else "")
     if search_query:
@@ -428,9 +448,13 @@ with search_panel:
         st.session_state.messages = [assistant_message]
         st.rerun()
 
-    with st.container(key="results_content", height=500 if has_results else "content", border=False, autoscroll=False):
+    with st.container(key="results_content", height=500, border=False, autoscroll=False):
         results_placeholder = st.empty()
         with results_placeholder.container():
-            for message in st.session_state.messages[-1:]:
+            if not st.session_state.messages:
+                st.subheader("검색 결과")
+                st.caption("음식이나 카페를 검색하면 이곳에 결과가 표시돼요.")
+            else:
+                message = st.session_state.messages[-1]
                 if message["role"] == "assistant":
                     show_message(message, str(st.session_state.search_count))

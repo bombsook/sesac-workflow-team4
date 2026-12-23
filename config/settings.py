@@ -11,6 +11,7 @@ class SettingsError(Exception):
 class Settings:
     latitude: float
     longitude: float
+    price_confidence_threshold: float
 
 
 def _number(name: str, default: str, minimum: float, maximum: float, *, exclusive_min: bool = False) -> float:
@@ -27,4 +28,5 @@ def get_settings() -> Settings:
     return Settings(
         latitude=_number("WEATHER_LATITUDE", "37.5665", -90, 90),
         longitude=_number("WEATHER_LONGITUDE", "126.9780", -180, 180),
+        price_confidence_threshold=_number("PRICE_CONFIDENCE_THRESHOLD", "0.7", 0, 1),
     )

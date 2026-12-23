@@ -68,25 +68,32 @@ def _diverse_broth(matches: list[RestaurantMatch]) -> list[RestaurantMatch]:
     return (priority + [match for family, match in by_family.items() if family not in preferred])[:3]
 
 
-def within_budget(matches: list[RestaurantMatch], limit_won: int, takeout: bool) -> list[RestaurantMatch]:
-    """상한까지 예산에 들어오는 메뉴만 모델이 선택할 수 있게 한다."""
+def within_budget(matches: list[RestaurantMatch], limit_won: int, takeout: bool, comparison: str = "at_most") -> list[RestaurantMatch]:
+    """가격 조건에 맞는 메뉴와 매장별 비중을 계산한다."""
     eligible: dict[str, list[dict]] = {}
+    counts: dict[str, int] = {}
     for key, name, price, kind, url, date in menu_prices():
         if kind != ("포장·배달" if takeout else "일반"):
             continue
         amounts = re.fullmatch(r"([\d,]+~)?([\d,]+)원", price)
-        if not amounts or int(amounts[2].replace(",", "")) > limit_won:
+        if not amounts:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        lower = int((amounts[1] or amounts[2]).rstrip("~").replace(",", ""))
+        upper = int(amounts[2].replace(",", ""))
+        if (comparison == "at_most" and upper > limit_won) or (comparison == "at_least" and lower < limit_won):
             continue
         eligible.setdefault(key, []).append({
             "content": f"메뉴 {name} {price}", "source_url": url, "source_kind": "price",
             "menu_name": name, "price_label": price,
         })
-    return [{**match, "evidence": eligible[match["restaurant_id"]]}
+    return [{**match, "evidence": eligible[match["restaurant_id"]],
+             "price_ratio": len(eligible[match["restaurant_id"]]) / counts[match["restaurant_id"]]}
             for match in matches if match["restaurant_id"] in eligible]
 
 
 def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: int = 12) -> list[RestaurantMatch]:
-    """메뉴와 업종 일치도를 우선하고 동점이면 벡터 검색 순서를 유지한다."""
+    """가격 조건 비중과 음식 일치도를 반영해 후보 순위를 정한다."""
     general = wants_general_broth(queries)
     terms = set(re.findall(r"[가-힣A-Za-z]{2,}", " ".join(queries)))
     terms = {re.sub(r"(?:으로|이랑|하고|을|를|이|가|은|는|에|도)$", "", term) for term in terms}
@@ -113,7 +120,7 @@ def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: i
                         score = max(score, 2)
         return score
 
-    return sorted(matches, key=priority, reverse=True)[:limit]
+    return sorted(matches, key=lambda match: (match.get("price_ratio", 0), priority(match)), reverse=True)[:limit]
 
 
 def verify_choices(
@@ -146,7 +153,7 @@ def verify_choices(
                 continue
         reason = choice.reason
         if source["source_kind"] == "price" and warm:
-            reason = "따뜻한 국물 요리로, 한 사람씩 주문해도 예산 안에 들어요."
+            reason = "따뜻한 국물 요리로, 요청한 가격 조건에 맞아요."
         accepted[choice.restaurant_id] = {
             **restaurant,
             "content": source["content"],
@@ -157,6 +164,9 @@ def verify_choices(
             "menu_source_kind": source["source_kind"],
         }
     matches = list(accepted.values())
+    if any("price_ratio" in match for match in matches):
+        order = {candidate["restaurant_id"]: index for index, candidate in enumerate(candidates)}
+        return sorted(matches, key=lambda match: order[match["restaurant_id"]])[:3]
     return _diverse_broth(matches) if wants_general_broth(queries) else matches[:3]
 
 

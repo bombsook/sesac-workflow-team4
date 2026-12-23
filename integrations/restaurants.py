@@ -30,6 +30,7 @@ class RestaurantMatch(TypedDict):
     recommended_menu: NotRequired[str]
     recommendation_reason: NotRequired[str]
     menu_source_kind: NotRequired[str]
+    price_ratio: NotRequired[float]
 
 
 class RestaurantSearchError(Exception):
