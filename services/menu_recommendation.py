@@ -1,5 +1,6 @@
 """Solar가 선택한 메뉴를 저장된 식당 근거와 대조한다."""
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from integrations.restaurants import RestaurantMatch, menu_prices
 
+LOGGER = logging.getLogger(__name__)
 PROMPT = Path(__file__).resolve().parents[1] / "prompts" / "menu_recommendation.md"
 WARM = re.compile(r"따뜻|뜨끈|뜨거|따끈")
 WARM_DISH = re.compile(r"국밥|갈비탕|설렁탕|곰탕|감자탕|해장국|순댓국|순대국|육개장|삼계탕|닭한마리|매운탕|어묵탕|[가-힣]+탕|[가-힣]+국|찌개|전골|마라탕|우동|쌀국수|칼국수|수제비|라멘|짬뽕|온면")
@@ -170,7 +172,7 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
         return []
     try:
         prompt = PROMPT.read_text(encoding="utf-8-sig")
-        model = ChatUpstage(model="solar-pro4", temperature=0, timeout=25, max_retries=0)
+        model = ChatUpstage(model="solar-pro4", temperature=0, timeout=40, max_retries=1)
         result = model.with_structured_output(MenuChoices).invoke([
             SystemMessage(content=prompt),
             HumanMessage(content=json.dumps({"queries": queries, "general_warm_broth": wants_general_broth(queries), "restaurants": evidence}, ensure_ascii=False)),
@@ -178,5 +180,6 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
         if not isinstance(result, MenuChoices):
             raise ValueError("구조화 응답을 확인할 수 없습니다.")
     except Exception as exc:
+        LOGGER.warning("Solar 메뉴 판단 실패 (%s)", type(exc).__name__)
         raise MenuRecommendationError("메뉴 조건을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.") from exc
     return verify_choices(queries, candidates, result.choices)
