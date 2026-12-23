@@ -59,7 +59,7 @@ uv sync
 | `CONCEPT_THRESHOLD`, `PARTY_THRESHOLD` | 선택 | 선택 기준과 인원 정보의 판별 기준값입니다. 각각 기본 0.7이며 0 초과 1 이하로 설정합니다. |
 | `SOONHUN_SUPABASE_DB_URL` | 선택 | 설정하면 식당 자료가 적재된 공동 Supabase를 조회합니다. 생략하면 로컬 JSON을 사용합니다. |
 
-기본 실행에는 별도 문서 적재가 필요하지 않습니다. 검색용 벡터가 저장소에 포함되어 있습니다. 첫 검색 시 로컬에 모델이 없으면 `hotchpotch/bekko-embedding-v1-a25m`을 내려받습니다.
+기본 실행에는 별도 문서 적재가 필요하지 않습니다. 검색용 벡터가 저장소에 포함되어 있습니다. 로컬 예제와 공동 DB 모두 질문을 Upstage Solar Embedding 2 API로 변환하므로 UPSTAGE_API_KEY와 인터넷 연결이 필요합니다. 문서는 passage, 질문은 query 모델로 각각 1,024차원 벡터를 만듭니다. 공동 DB의 soonhun_solar_chunks 뷰는 원문과 일치하는 벡터만 조회합니다. 원문을 추가하거나 변경하면 soonhun_solar_vectors에 해당 청크의 새 벡터와 본문 MD5를 함께 갱신합니다.
 
 ```powershell
 uv run streamlit run app.py

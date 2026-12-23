@@ -5,7 +5,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
-MODEL_NAME = "hotchpotch/bekko-embedding-v1-a25m"
+from langchain_upstage import UpstageEmbeddings
+
+MODEL_NAME = "solar-embedding-2"
+VECTOR_SIZE = 1024
 LOCAL_DATA = Path(__file__).resolve().parents[1] / "data" / "restaurant_vectors.json"
 
 
@@ -31,14 +34,6 @@ class RestaurantMatch(TypedDict):
 
 class RestaurantSearchError(Exception):
     """식당 검색 데이터나 모델을 사용할 수 없는 상태."""
-
-
-@lru_cache(maxsize=1)
-def _model():
-    """문서에 사용한 임베딩 모델을 세션 간 재사용한다."""
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(MODEL_NAME, device="cpu")
 
 
 @lru_cache(maxsize=1)
@@ -82,7 +77,7 @@ def _remote_matches(dsn: str, vector: list[float], limit: int) -> list[Restauran
         WITH ranked AS (
             SELECT restaurant_id, restaurant_name, content, source_url,
                    embedding OPERATOR(extensions.<=>) %s::extensions.vector AS distance
-            FROM public.soonhun_restaurant_chunks_132
+            FROM public.soonhun_solar_chunks
             WHERE embedding_model = %s
         ), best AS (
             SELECT DISTINCT ON (restaurant_id) *
@@ -94,7 +89,7 @@ def _remote_matches(dsn: str, vector: list[float], limit: int) -> list[Restauran
             SELECT jsonb_agg(jsonb_build_object(
                 'content', src.content, 'source_url', src.source_url, 'source_kind', src.source_kind
             ) ORDER BY src.chunk_id) AS evidence
-            FROM public.soonhun_restaurant_chunks_132 AS src
+            FROM public.soonhun_solar_chunks AS src
             WHERE src.restaurant_id = best.restaurant_id AND src.embedding_model = %s
         ) AS sources
         ORDER BY best.distance, best.restaurant_id
@@ -108,13 +103,15 @@ def _remote_matches(dsn: str, vector: list[float], limit: int) -> list[Restauran
 def search_restaurants(sentence: str, limit: int = 3) -> list[RestaurantMatch]:
     """검색 문장을 벡터로 변환해 관련 식당과 출처를 반환한다."""
     try:
-        vector = _model().encode(sentence, normalize_embeddings=True).tolist()
+        vector = UpstageEmbeddings(model=MODEL_NAME, max_retries=1).embed_query(sentence)
+        if len(vector) != VECTOR_SIZE:
+            raise ValueError("질문과 식당 벡터의 차원이 다릅니다.")
         dsn = os.getenv("SOONHUN_SUPABASE_DB_URL")
         if dsn:
             return _remote_matches(dsn, vector, limit)
         return _local_matches(vector, limit)
     except Exception as exc:
-        raise RestaurantSearchError("식당 검색을 실행하지 못했습니다. 임베딩 모델과 DB 연결 설정을 확인해 주세요.") from exc
+        raise RestaurantSearchError("식당 검색을 실행하지 못했습니다. Upstage API 키와 DB 연결 설정을 확인해 주세요.") from exc
 
 
 def menu_prices(restaurant_id: str | None = None) -> list[tuple]:

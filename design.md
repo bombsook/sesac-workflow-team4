@@ -12,7 +12,7 @@
 
 - 출처는 각 항목의 `source_url`에서 확인한다. 다이닝코드 등 원문과 대조할 때 사용한다.
 - 수집 방법과 수집일은 담당자 확인 후 기재한다.
-- 기본 검색은 저장소의 JSON을 사용한다. 공동 DB 접속 설정이 있으면 Supabase의 `public.soonhun_restaurant_chunks`를 조회한다.
+- 기본 검색은 저장소의 JSON을 사용한다. 공동 DB 접속 설정이 있으면 Supabase의 `public.soonhun_solar_chunks`를 조회한다.
 
 ## 3. 질문 유형
 
@@ -35,7 +35,7 @@
 
 ### 식당 검색
 
-[식당 검색 모듈](integrations/restaurants.py)은 검색 문장을 식당 자료와 같은 모델인 `hotchpotch/bekko-embedding-v1-a25m`으로 384차원 벡터로 변환한다. 로컬에서는 NumPy로, 공동 DB에서는 pgvector로 유사도를 비교한다. 한 식당의 여러 후기가 상위 결과를 차지하지 않도록 식당마다 가장 가까운 자료 한 건을 고르고 최대 3곳을 반환한다.
+[식당 검색 모듈](integrations/restaurants.py)은 검색 문장을 Upstage Solar Embedding 2의 query 모델로 1,024차원 벡터로 변환한다. 로컬에서는 NumPy로, 공동 DB에서는 pgvector로 유사도를 비교한다. 한 식당의 여러 후기가 상위 결과를 차지하지 않도록 식당마다 가장 가까운 자료 한 건을 고르고 최대 3곳을 반환한다.
 
 현재 검색 구현은 팀 규칙에 명시된 UpstageEmbeddings와 PGVectorStore 구성과 차이가 있어 팀 협의가 필요하다.
 

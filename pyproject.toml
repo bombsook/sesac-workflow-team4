@@ -19,11 +19,5 @@ dependencies = [
     # ?붾㈃怨?諛고룷
     "streamlit>=1.67",
     "requests>=2.34.2",
-    "sentence-transformers==6.3.0",
-    "transformers==5.17.0",
     "playwright>=1.66.1",
 ]
-
-[tool.uv]
-# Upstage???좏겕?섏씠? ?곹븳?????湲곗〈 ModernBERT 踰≫꽣瑜?寃?됲븷 ???덇쾶 ?쒕떎.
-override-dependencies = ["tokenizers==0.23.3"]
