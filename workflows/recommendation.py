@@ -1,18 +1,23 @@
+from datetime import datetime, timedelta, timezone
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from classifiers.query import ClassificationError, classify_query
+from classifiers.query import ClassificationError, classify_preferences, classify_query
 from config.settings import SettingsError, get_settings
 from integrations.restaurants import RestaurantMatch, RestaurantSearchError, search_restaurants
 from integrations.weather import CurrentWeather, WeatherError, get_weather
 from services.menu_recommendation import MenuRecommendationError, recommend_menus, rank_candidates, within_budget
 from services.search_sentence import SearchSentenceError, create_search_sentence
 
+KOREA_TIME = timezone(timedelta(hours=9))
+
 
 class WorkflowState(TypedDict, total=False):
     budget: int
     takeout: bool
+    is_solo: bool
+    meal_time: str
     queries: list[str]
     response: str
     route: str
@@ -25,46 +30,49 @@ class WorkflowState(TypedDict, total=False):
     candidates: list[RestaurantMatch]
 
 
+def resolve_meal_time(choice: str, now: datetime | None = None) -> str:
+    """명시된 시간대를 우선하고 없으면 한국 시간으로 식사 때를 정한다."""
+    if choice in ("아침", "점심", "저녁"):
+        return choice
+    if choice != "그외":
+        raise ValueError("알 수 없는 식사 시간대입니다.")
+    hour = (now.astimezone(KOREA_TIME) if now is not None else datetime.now(KOREA_TIME)).hour
+    if 5 <= hour < 11:
+        return "아침"
+    if 11 <= hour < 17:
+        return "점심"
+    return "저녁"
+
+
 def classify(state: WorkflowState) -> dict:
+    """혼밥 여부와 식사 시간대, 예산을 확인한다."""
     try:
-        settings = get_settings()
+        get_settings()
+        is_solo, time_choice = classify_preferences("\n".join(state["queries"]))
         result = classify_query("\n".join(state["queries"]))
     except (ClassificationError, SettingsError) as exc:
         return {"route": "error", "response": f"조건을 판별하지 못했습니다: {exc}", "nodes": ["조건 판별"], "tools": [], "passed": False}
 
-    concept_ok = result.has_concept and result.concept_score >= settings.concept_threshold
-    party_ok = result.has_party_details and result.party_score >= settings.party_threshold
-    text = (
-        f"콘셉트: {result.concept_score:.0%} (기준 {settings.concept_threshold:.0%}, {'통과' if concept_ok else '미통과'})\n"
-        f"인원 명세: {result.party_score:.0%} (기준 {settings.party_threshold:.0%}, {'통과' if party_ok else '미통과'})\n"
-        "점수는 모델의 자체 추정치이며 검증된 확률이 아닙니다."
-    )
-    missing = []
-    if not concept_ok:
-        missing.append("원하는 음식이나 분위기")
-    if not party_ok:
-        missing.append("함께 갈 인원수")
+    text = ""
     budget = result.budget_won
     if budget and result.total_budget:
-        if not result.party_size:
-            missing.append("총예산을 나눌 인원수")
+        party_size = result.party_size or (1 if is_solo else 0)
+        if not party_size:
+            budget = 0
+            text = "인원수가 없어 총예산을 1인당 가격으로 계산하지 못해 예산 조건을 적용하지 않았어요."
         else:
-            budget //= result.party_size
+            budget //= party_size
             if not budget:
-                missing.append("1인당 1원 이상의 예산")
+                text = "총예산을 인원수로 나누면 1인당 1원 미만이어서 예산 조건을 적용하지 않았어요."
     if budget:
         kind = "포장·배달" if result.takeout else "일반"
-        text += f"\n1인당 {budget:,}원 이하 · 1인 1메뉴 기준 · {kind} 메뉴판 기준 [도구]"
+        text = f"1인당 {budget:,}원 이하 · 1인 1메뉴 기준 · {kind} 메뉴판 기준 [도구]"
     return {
-        "budget": budget, "takeout": result.takeout,
-        "route": "ask" if missing else "weather",
-        "response": text + ("\n\n" + ", ".join(missing) + "를 알려 주세요." if missing else ""),
+        "budget": budget, "takeout": result.takeout, "is_solo": is_solo,
+        "meal_time": resolve_meal_time(time_choice),
+        "route": "weather", "response": text,
         "nodes": ["조건 판별"], "tools": [], "passed": False,
     }
-
-
-def ask_for_details(state: WorkflowState) -> dict:
-    return {"nodes": state["nodes"] + ["추가 정보 요청"]}
 
 
 def weather_step(state: WorkflowState) -> dict:
@@ -90,7 +98,7 @@ def weather_step(state: WorkflowState) -> dict:
 def sentence_step(state: WorkflowState) -> dict:
     nodes = state["nodes"] + ["검색 문장 생성"]
     try:
-        sentence = create_search_sentence(state["queries"], state["weather"])
+        sentence = create_search_sentence(state["queries"], state["weather"], state["is_solo"], state["meal_time"])
     except SearchSentenceError as exc:
         return {"response": state["response"] + f"\n\n{exc}", "nodes": nodes}
     return {
@@ -138,12 +146,10 @@ def menu_step(state: WorkflowState) -> dict:
 
 builder = StateGraph(WorkflowState)
 builder.add_node("조건 판별", classify)
-builder.add_node("추가 정보 요청", ask_for_details)
 builder.add_node("날씨 조회", weather_step)
 builder.add_node("검색 문장 생성", sentence_step)
 builder.add_edge(START, "조건 판별")
-builder.add_conditional_edges("조건 판별", lambda state: state["route"], {"ask": "추가 정보 요청", "weather": "날씨 조회", "error": END})
-builder.add_edge("추가 정보 요청", END)
+builder.add_conditional_edges("조건 판별", lambda state: state["route"], {"weather": "날씨 조회", "error": END})
 builder.add_conditional_edges("날씨 조회", lambda state: state["route"], {"sentence": "검색 문장 생성", "error": END})
 builder.add_node("식당 검색", restaurant_step)
 builder.add_conditional_edges("검색 문장 생성", lambda state: "search" if state.get("search_sentence") else "end", {"search": "식당 검색", "end": END})

@@ -10,20 +10,25 @@ from services.response import make_response
 from services.restaurant_menu import show_menu
 from services.walk_map import _map_html, catalog_id, walk_routes
 
-MENU_SUGGESTIONS = ("김치찌개", "쌀국수", "돈까스", "비빔밥")
+SEARCH_SUGGESTIONS = ("따뜻한 국물", "1인 1만 원 이하", "조용한 카페")
+MEAL_BACKGROUNDS = {
+    "아침": "meal_morning.png",
+    "점심": "meal_lunch.png",
+    "저녁": "meal_evening.png",
+}
 
 
 st.set_page_config(layout="wide")
 with st.container(key="page_header"):
     st.caption("순헌관 주변 · 식당 찾기")
     st.title("오늘은 어디서 먹을까요?")
-    st.write("함께 갈 인원과 원하는 음식, 분위기를 알려 주세요.")
+    st.write("먹고 싶은 음식이나 가고 싶은 카페의 분위기를 알려 주세요.")
 
 env_path = Path(__file__).resolve().parent / ".env"
 if env_path.is_file():
     load_dotenv(env_path)
 try:
-    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "CONCEPT_THRESHOLD", "PARTY_THRESHOLD", "SOONHUN_SUPABASE_DB_URL"):
+    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "SOONHUN_SUPABASE_DB_URL"):
         if not os.environ.get(name) and name in st.secrets:
             os.environ[name] = str(st.secrets[name])
 except FileNotFoundError:
@@ -36,6 +41,14 @@ if "pending_queries" not in st.session_state:
 if "search_count" not in st.session_state:
     st.session_state.search_count = 0
 
+
+@lru_cache(maxsize=3)
+def meal_background(meal_time: str) -> str:
+    """식사 시간대에 맞는 배경 이미지를 화면에 쓸 형식으로 읽는다."""
+    path = Path(__file__).resolve().parent / "assets" / MEAL_BACKGROUNDS[meal_time]
+    return base64.b64encode(path.read_bytes()).decode("ascii")
+
+
 has_results = bool(st.session_state.messages)
 st.html("""
         <style>
@@ -45,9 +58,11 @@ st.html("""
         }
         [data-testid="stHeader"] { background: #f1f2f4; }
         [data-testid="stMainBlockContainer"] {
-            max-width: 1500px;
+            max-width: none;
+            padding-left: 1.5rem;
+            padding-right: 1.5rem;
             padding-top: 2.5rem;
-            padding-bottom: 3rem;
+            padding-bottom: 1rem;
         }
         .st-key-page_header {
             border-bottom: 1px solid #e0e3e8;
@@ -84,7 +99,7 @@ st.html("""
         .st-key-map_panel iframe { border-radius: 9px; }
         .st-key-map_panel [data-testid="stCaptionContainer"] p,
         .st-key-results_content [data-testid="stCaptionContainer"] p {
-            color: #78818e;
+            color: #4e5d70;
             font-size: 0.76rem;
         }
         .st-key-search_form [data-testid="stForm"] {
@@ -153,6 +168,18 @@ st.html("""
         }
         .st-key-results_content [data-testid="stText"] { color: #414a57; }
         .st-key-results_content { overscroll-behavior-y: contain; }
+        @media (min-width: 768px) {
+            .st-key-map_panel [data-testid="stElementContainer"]:has(> iframe) {
+                height: clamp(300px, calc(100vh - 350px), 1200px) !important;
+                flex-basis: clamp(300px, calc(100vh - 350px), 1200px) !important;
+            }
+            .st-key-map_panel iframe { height: 100% !important; }
+            body:has(.st-key-map_panel) .st-key-search_panel [data-testid="stLayoutWrapper"]:has(> .st-key-results_content) {
+                height: clamp(260px, calc(100vh - 520px), 900px) !important;
+                flex-basis: clamp(260px, calc(100vh - 520px), 900px) !important;
+            }
+            body:has(.st-key-map_panel) .st-key-results_content { height: 100% !important; }
+        }
         @keyframes map_enter {
             from { opacity: 0; transform: translateX(-28px); }
             to { opacity: 1; transform: translateX(0); }
@@ -188,6 +215,23 @@ st.html("""
         </style>
     """)
 if has_results:
+    meal_time = st.session_state.messages[-1].get("meal_time")
+    if meal_time in MEAL_BACKGROUNDS:
+        background = meal_background(meal_time)
+        st.html(f"""
+            <style>
+            .stApp {{ background: linear-gradient(rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0.38)),
+                url("data:image/png;base64,{background}") center / cover fixed no-repeat; }}
+            [data-testid="stAppViewContainer"] {{ background: transparent; }}
+            [data-testid="stHeader"] {{ background: transparent; }}
+            .st-key-page_header, .st-key-results_content {{
+                background: #ffffff;
+                border: 1px solid #e2e5ea;
+                border-radius: 14px;
+                padding: 1rem 1.25rem;
+            }}
+            </style>
+        """)
     map_column, search_column = st.columns([1.12, 0.88], gap="medium")
     with map_column:
         map_panel = st.container(key="map_panel")
@@ -198,22 +242,24 @@ with search_column:
     search_panel = st.container(key="search_panel")
 
 
-def select_menu(menu: str) -> None:
-    """선택한 메뉴를 검색창에 채운다."""
-    st.session_state.search_query = f"{menu} 먹고 싶어요"
+def select_suggestion(suggestion: str) -> None:
+    """선택한 추천 키워드로 새 검색을 시작한다."""
+    st.session_state.quick_query = suggestion
+    st.session_state.search_query = ""
+    st.session_state.pending_queries = []
 
 
 with search_panel:
     with st.container(key="search_form"):
         with st.form(f"restaurant_search_{st.session_state.search_count}", clear_on_submit=True):
-            query = st.text_input("어떤 식당을 찾으세요?", key="search_query", placeholder="예: 3명이 총 3만원으로 따뜻한 국물 먹고 싶어요.", autocomplete="off")
+            query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="예: 3명이 총 3만원으로 따뜻한 국물 먹고 싶어요.", autocomplete="off")
             submitted = st.form_submit_button("식당 검색", type="primary")
         with st.container(key="menu_suggestions"):
-            st.caption("이런 메뉴는 어때요?")
-            menu_columns = st.columns(len(MENU_SUGGESTIONS), gap="small")
-            for column, menu in zip(menu_columns, MENU_SUGGESTIONS):
+            st.caption("이런 검색은 어때요?")
+            menu_columns = st.columns(len(SEARCH_SUGGESTIONS), gap="small")
+            for column, suggestion in zip(menu_columns, SEARCH_SUGGESTIONS):
                 with column:
-                    st.button(menu, key=f"suggestion_{menu}", on_click=select_menu, args=(menu,), width="stretch")
+                    st.button(suggestion, key=f"suggestion_{suggestion}", on_click=select_suggestion, args=(suggestion,), width="stretch")
 
 if not has_results and st.session_state.search_count == 0:
     st.html("""
@@ -240,6 +286,8 @@ if not has_results and st.session_state.search_count == 0:
 def show_message(message: dict, message_index: str) -> None:
     """추천 결과와 매장별 세부 정보를 함께 표시한다."""
     st.subheader("검색 결과")
+    if message.get("meal_time") in MEAL_BACKGROUNDS:
+        st.caption(f"{message['meal_time']} 식사 기준")
     hidden_prefixes = (
         "콘셉트:", "인원 명세:", "점수는 모델의 자체 추정치",
         "설정된 위치의 현재 날씨", "날씨:", "습도:", "출처: Open-Meteo", "검색 문장:",
@@ -341,10 +389,12 @@ if has_results:
 
 
 with search_panel:
-    if submitted and query.strip():
+    selected_query = st.session_state.pop("quick_query", "")
+    search_query = selected_query or (query.strip() if submitted else "")
+    if search_query:
         st.session_state.search_count += 1
         st.session_state.messages = []
-        queries = st.session_state.pending_queries + [query.strip()]
+        queries = st.session_state.pending_queries + [search_query]
         if has_results:
             with st.container(key="results_content", height=500, border=False, autoscroll=False):
                 loading_placeholder = st.empty()
@@ -374,7 +424,7 @@ with search_panel:
             finally:
                 loading_placeholder.empty()
         st.session_state.pending_queries = [] if result["passed"] else queries
-        assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", [])}
+        assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", []), "meal_time": result.get("meal_time")}
         st.session_state.messages = [assistant_message]
         st.rerun()
 

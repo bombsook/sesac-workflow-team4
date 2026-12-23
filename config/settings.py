@@ -11,8 +11,6 @@ class SettingsError(Exception):
 class Settings:
     latitude: float
     longitude: float
-    concept_threshold: float
-    party_threshold: float
 
 
 def _number(name: str, default: str, minimum: float, maximum: float, *, exclusive_min: bool = False) -> float:
@@ -29,6 +27,4 @@ def get_settings() -> Settings:
     return Settings(
         latitude=_number("WEATHER_LATITUDE", "37.5665", -90, 90),
         longitude=_number("WEATHER_LONGITUDE", "126.9780", -180, 180),
-        concept_threshold=_number("CONCEPT_THRESHOLD", "0.7", 0, 1, exclusive_min=True),
-        party_threshold=_number("PARTY_THRESHOLD", "0.7", 0, 1, exclusive_min=True),
     )
