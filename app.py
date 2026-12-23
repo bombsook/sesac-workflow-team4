@@ -8,9 +8,8 @@ from dotenv import load_dotenv
 
 from services.response import make_response
 from services.restaurant_menu import show_menu
-from services.walk_map import _map_html, catalog_id, walk_routes
+from services.walk_map import MAP_KEY, ROUTE_STYLES, _map_html, catalog_id, select_walk, walk_routes
 
-SEARCH_SUGGESTIONS = ("따뜻한 국물", "1인 1만 원 이하", "조용한 카페")
 MEAL_BACKGROUNDS = {
     "아침": "meal_morning.png",
     "점심": "meal_lunch.png",
@@ -18,7 +17,8 @@ MEAL_BACKGROUNDS = {
 }
 
 
-st.set_page_config(layout="wide")
+st.set_page_config(page_title="밥싹", layout="wide")
+st.logo(Path(__file__).resolve().parent / "assets" / "bapssak-logo.webp", size="large")
 
 env_path = Path(__file__).resolve().parent / ".env"
 if env_path.is_file():
@@ -58,7 +58,7 @@ st.html("""
             padding-left: 1.5rem;
             padding-right: 1.5rem;
             padding-top: 2.5rem;
-            padding-bottom: 1rem;
+            padding-bottom: calc(9rem + env(safe-area-inset-bottom));
         }
         .st-key-map_panel, .st-key-search_form {
             background: #ffffff;
@@ -68,11 +68,11 @@ st.html("""
         }
         .st-key-search_form {
             position: fixed;
-            left: 50%;
+            inset-inline: 0;
             bottom: max(1rem, env(safe-area-inset-bottom));
+            margin-inline: auto;
             z-index: 1000;
             width: min(720px, calc(100vw - 2rem));
-            transform: translateX(-50%);
             box-shadow: 0 10px 32px rgba(30, 39, 54, 0.22);
         }
         .st-key-map_panel { padding: 1.15rem; }
@@ -110,24 +110,13 @@ st.html("""
             font-weight: 600;
         }
         .st-key-search_form button[kind="primaryFormSubmit"]:hover { background: #1e52b7; }
-        .st-key-menu_suggestions {
+        .search-guide {
+            margin: 0;
             padding: 0 0.9rem 0.8rem;
-        }
-        .st-key-menu_suggestions [data-testid="stCaptionContainer"] p {
-            color: #78818e;
-            font-size: 0.8rem;
-        }
-        .st-key-menu_suggestions button {
-            background: #f4f7fc;
-            border: 1px solid #dfe7f5;
-            border-radius: 8px;
-            color: #315b9f;
+            color: hsl(216, 12%, 60%);
             font-size: 0.85rem;
-        }
-        .st-key-menu_suggestions button:hover {
-            background: #eaf1fc;
-            border-color: #9bb7e6;
-            color: #214b90;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
         }
         [class*="st-key-restaurant_card_"] {
             background: #ffffff;
@@ -162,20 +151,25 @@ st.html("""
             background: #ffffff;
             border: 1px solid #e2e5ea;
             border-radius: 14px;
-            padding: 1rem 1.25rem 10rem;
+            padding: 1rem clamp(0.75rem, 2vw, 1.25rem);
             overscroll-behavior-y: contain;
         }
         @media (min-width: 768px) {
+            [data-testid="stMainBlockContainer"] {
+                --panel-height: clamp(350px, calc(100dvh - 12rem), 760px);
+            }
+            .st-key-map_panel, .st-key-results_content {
+                box-sizing: border-box;
+                height: var(--panel-height) !important;
+                min-height: var(--panel-height) !important;
+                max-height: var(--panel-height) !important;
+                overflow: auto;
+            }
             .st-key-map_panel [data-testid="stElementContainer"]:has(> iframe) {
-                height: clamp(300px, calc(100vh - 175px), 1200px) !important;
-                flex-basis: clamp(300px, calc(100vh - 175px), 1200px) !important;
+                height: calc(var(--panel-height) - 8rem) !important;
+                flex-basis: calc(var(--panel-height) - 8rem) !important;
             }
             .st-key-map_panel iframe { height: 100% !important; }
-            body:has(.st-key-map_panel) .st-key-search_panel [data-testid="stLayoutWrapper"]:has(> .st-key-results_content) {
-                height: clamp(260px, calc(100vh - 65px), 1200px) !important;
-                flex-basis: clamp(260px, calc(100vh - 65px), 1200px) !important;
-            }
-            body:has(.st-key-map_panel) .st-key-results_content { height: 100% !important; }
         }
         @media (max-width: 767px) {
             [data-testid="stHorizontalBlock"]:has(.st-key-map_panel):has(.st-key-search_panel) {
@@ -186,15 +180,6 @@ st.html("""
             }
             .st-key-search_form [data-testid="stColumn"] {
                 min-width: 0 !important;
-            }
-            .st-key-menu_suggestions button {
-                padding: 0.3rem 0.25rem;
-                font-size: 0.72rem;
-            }
-            .st-key-menu_suggestions button p {
-                white-space: normal;
-                word-break: keep-all;
-                line-height: 1.2;
             }
         }
         @keyframes map_enter {
@@ -212,18 +197,21 @@ st.html("""
         }
         </style>
     """)
-if has_results:
-    meal_time = st.session_state.messages[-1].get("meal_time")
-    if meal_time in MEAL_BACKGROUNDS:
-        background = meal_background(meal_time)
-        st.html(f"""
-            <style>
-            .stApp {{ background: linear-gradient(rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0.38)),
-                url("data:image/png;base64,{background}") center / cover fixed no-repeat; }}
-            [data-testid="stAppViewContainer"] {{ background: transparent; }}
-            [data-testid="stHeader"] {{ background: transparent; }}
-            </style>
-        """)
+meal_time = st.session_state.messages[-1].get("meal_time") if has_results else None
+background = meal_background(meal_time if meal_time in MEAL_BACKGROUNDS else "점심")
+st.html(f"""
+    <style>
+    .stApp {{ background:
+        radial-gradient(ellipse min(380px, 96vw) 116px at left top,
+            rgba(255,255,255,.95), rgba(255,255,255,.86) 36%,
+            rgba(255,255,255,.52) 57%, rgba(255,255,255,.14) 80%, transparent) fixed,
+        linear-gradient(rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0.38)),
+        url("data:image/png;base64,{background}") center / cover fixed no-repeat; }}
+    [data-testid="stAppViewContainer"] {{ background: transparent; }}
+    [data-testid="stHeaderLogo"] {{ margin-left: 0.5rem; }}
+    [data-testid="stHeader"] {{ background: transparent; }}
+    </style>
+""")
 st.html("""
     <script>
     (() => {
@@ -252,7 +240,7 @@ st.html("""
     })();
     </script>
 """, unsafe_allow_javascript=True)
-map_column, search_column = st.columns([0.9, 1.1], gap="medium")
+map_column, search_column = st.columns(2, gap="medium")
 with map_column:
     map_panel = st.container(key="map_panel")
 
@@ -260,27 +248,16 @@ with search_column:
     search_panel = st.container(key="search_panel")
 
 
-def select_suggestion(suggestion: str) -> None:
-    """선택한 추천 키워드로 새 검색을 시작한다."""
-    st.session_state.quick_query = suggestion
-    st.session_state.search_query = ""
-    st.session_state.pending_queries = []
-
-
 with search_panel:
     results_region = st.container(key="results_region")
     with st.container(key="search_form"):
-        with st.form(f"restaurant_search_{st.session_state.search_count}", clear_on_submit=True):
+        with st.form(f"restaurant_search_{st.session_state.search_count}", clear_on_submit=False):
             input_column, button_column = st.columns([4, 1.2], gap="small", vertical_alignment="bottom")
             with input_column:
-                query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="오늘, 뭐 먹고 어디 갈까요?", autocomplete="off", label_visibility="collapsed")
+                query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="오늘 저녁, 친구들과 따뜻한 국물 어때요?", autocomplete="off", label_visibility="collapsed")
             with button_column:
                 submitted = st.form_submit_button("검색", type="primary", width="stretch")
-        with st.container(key="menu_suggestions"):
-            menu_columns = st.columns(len(SEARCH_SUGGESTIONS), gap="small")
-            for column, suggestion in zip(menu_columns, SEARCH_SUGGESTIONS):
-                with column:
-                    st.button(suggestion, key=f"suggestion_{suggestion}", on_click=select_suggestion, args=(suggestion,), width="stretch")
+        st.html('<p class="search-guide">점심이나 저녁, 원하는 메뉴와 분위기를 자유롭게 알려주세요.<br>혼자라면 ‘혼밥’을 입력해 주세요. 인원 생략 시 2인 이상을 기준으로 추천해 드려요.</p>')
 
 if not has_results and st.session_state.search_count == 0:
     st.html("""
@@ -323,10 +300,14 @@ def show_message(message: dict, message_index: str) -> None:
         for rank, match in enumerate(message["restaurants"], 1):
             with st.container(border=True, key=f"restaurant_card_{message_index}_{rank}"):
                 menu = match.get("recommended_menu", "")
-                title = f"{rank}. {match['name']}" + (f" · {menu}" if menu else "")
-                if match.get("price_label"):
-                    title += f" · {match['price_label']}"
-                st.markdown(f"**{title}**")
+                restaurant_id = match["restaurant_id"]
+                detail_id = catalog_id(restaurant_id, match["name"])
+                route = walk_routes().get(detail_id)
+                _, color_name, _, _ = ROUTE_STYLES[rank - 1]
+                title = match["name"] + (f" · {menu}" if menu else "")
+                st.markdown(f":{color_name}[**{rank}번**] · **{title}**")
+                if route:
+                    st.caption(f"도보 {route['minutes']}분 · {route['meters']}m [도구]")
                 if label := match.get("visit_label"):
                     display = st.warning if "확인 필요" in label or "까지" in label else st.caption
                     display(f"{label} [도구]")
@@ -338,11 +319,12 @@ def show_message(message: dict, message_index: str) -> None:
                 links = [url for url in match["source_url"].split(", ") if url.startswith("https://")]
                 if links:
                     st.caption(" · ".join(f"[출처 {i}]({url})" for i, url in enumerate(links, 1)))
-                restaurant_id = match["restaurant_id"]
-                detail_id = catalog_id(restaurant_id, match["name"])
                 show_menu(detail_id, key=f"menu-{message_index}-{restaurant_id}")
-                if route := walk_routes().get(detail_id):
-                    st.write(f"도보 {route['minutes']}분 · {route['meters']}m [도구]")
+                if route:
+                    active = st.session_state.get(MAP_KEY) == detail_id
+                    st.button("지도에서 선택됨" if active else "지도에서 보기",
+                              key=f"focus-{message_index}-{restaurant_id}", on_click=select_walk,
+                              args=(detail_id,), type="primary" if active else "secondary")
                     if route["minutes"] > 15:
                         st.caption("현재 확인한 추천 도보 경로는 15분을 넘어요.")
                     if not route.get("points"):
@@ -356,6 +338,7 @@ def show_message(message: dict, message_index: str) -> None:
 
 
 @lru_cache(maxsize=1)
+@lru_cache(maxsize=1)
 def loading_screen() -> str:
     """검색을 기다리는 동안 보여 줄 음식 사진 화면을 만든다."""
     image_dir = Path(__file__).resolve().parent / "assets"
@@ -364,19 +347,21 @@ def loading_screen() -> str:
     slides = "".join(f'<img src="data:image/png;base64,{image}" alt="">' for image in images)
     return f"""
         <style>
-        .food-loading {{ position: fixed; inset: 0; z-index: 2000; display: grid;
-            place-items: center; padding: 24px; background: rgba(255, 250, 242, 0.97);
+        .st-key-results_content:has(.food-loading) {{ padding: 0; }}
+        .food-loading {{ min-height: calc(var(--panel-height, 420px) - 2px);
+            box-sizing: border-box; display: grid; border-radius: 13px;
+            place-items: center; padding: clamp(12px, 2vw, 24px); background: #fff8ef;
             color: #3b2b24; text-align: center; }}
-        .food-loading-card {{ width: min(500px, 100%); }}
-        .food-loading-images {{ position: relative; width: 100%; aspect-ratio: 4 / 3;
+        .food-loading-card {{ width: min(340px, 100%, max(145px, calc((var(--panel-height, 500px) - 13rem) * 1.77))); }}
+        .food-loading-images {{ position: relative; width: 100%; aspect-ratio: 16 / 9;
             overflow: hidden; border-radius: 24px; background: #f3e6d6;
             box-shadow: 0 20px 55px rgba(92, 60, 36, 0.18); }}
         .food-loading-images img {{ position: absolute; inset: 0; width: 100%; height: 100%;
-            object-fit: cover; opacity: 0; animation: food_fade 12s infinite; }}
+            object-fit: contain; opacity: 0; animation: food_fade 12s infinite; }}
         .food-loading-images img:nth-child(2) {{ animation-delay: 4s; }}
         .food-loading-images img:nth-child(3) {{ animation-delay: 8s; }}
         @keyframes food_fade {{ 0%, 28% {{ opacity: 1; }} 33%, 95% {{ opacity: 0; }} 100% {{ opacity: 1; }} }}
-        .food-loading h2 {{ margin: 24px 0 8px; font-size: clamp(22px, 4vw, 30px); color: #3b2b24; }}
+        .food-loading h2 {{ margin: 12px 0 6px; font-size: clamp(22px, 4vw, 30px); color: #3b2b24; }}
         .food-loading p {{ margin: 0; color: #745e50; font-size: 16px; }}
         @media (prefers-reduced-motion: reduce) {{
             .food-loading-images img {{ animation: none; }}
@@ -407,7 +392,7 @@ for rank, match in enumerate(latest_recommendations[:3], 1):
 
 with map_panel:
     st.subheader("순헌관 주변 지도")
-    st.iframe(_map_html(ranked_routes), height=550, alt="순헌관 출발과 순위별 추천 도보 경로")
+    st.iframe(_map_html(ranked_routes, st.session_state.get(MAP_KEY)), height=550, alt="순헌관 출발과 순위별 추천 도보 경로")
     if ranked_routes:
         st.caption("경로와 도보 정보는 네이버 지도 조회 결과를 사용합니다. [도구]")
     if len(ranked_routes) < len(latest_recommendations[:3]):
@@ -415,34 +400,13 @@ with map_panel:
 
 
 with results_region:
-    selected_query = st.session_state.pop("quick_query", "")
-    search_query = selected_query or (query.strip() if submitted else "")
+    search_query = query.strip() if submitted else ""
     if search_query:
+        st.session_state.pop(MAP_KEY, None)
         st.session_state.search_count += 1
         st.session_state.messages = []
         queries = st.session_state.pending_queries + [search_query]
-        if has_results:
-            with st.container(key="results_content", height=500, border=False, autoscroll=False):
-                loading_placeholder = st.empty()
-                loading_placeholder.html("""
-                    <style>
-                    .result-loading { min-height: 350px; display: grid; place-content: center;
-                        justify-items: center; gap: 16px; color: #68717f; text-align: center; }
-                    .result-loading-spinner { width: 36px; height: 36px; border: 3px solid #dce6f6;
-                        border-top-color: #2864d8; border-radius: 50%; animation: result_spin 0.8s linear infinite; }
-                    @keyframes result_spin { to { transform: rotate(360deg); } }
-                    @media (prefers-reduced-motion: reduce) { .result-loading-spinner { animation: none; } }
-                    </style>
-                    <div class="result-loading" role="status" aria-live="polite">
-                        <div class="result-loading-spinner" aria-hidden="true"></div>
-                        <span>새로운 검색 결과를 찾고 있어요.</span>
-                    </div>
-                """)
-                try:
-                    result = make_response(queries)
-                finally:
-                    loading_placeholder.empty()
-        else:
+        with st.container(key="results_content", border=False):
             loading_placeholder = st.empty()
             loading_placeholder.html(loading_screen())
             try:
