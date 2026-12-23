@@ -7,6 +7,10 @@ from pydantic import BaseModel, Field, StrictBool
 
 
 class QueryClassification(BaseModel):
+    party_size: int = Field(ge=0)
+    budget_won: int = Field(ge=0)
+    total_budget: StrictBool
+    takeout: StrictBool
     has_concept: StrictBool
     has_party_details: StrictBool
     concept_score: float = Field(ge=0, le=1)

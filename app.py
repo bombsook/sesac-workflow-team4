@@ -5,6 +5,8 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from services.response import make_response
+from services.restaurant_menu import show_menu
+from services.walk_map import select_walk, show_walk_map, walk_routes
 
 
 st.title("상황에 맞는 식당 찾기")
@@ -27,34 +29,58 @@ if "pending_queries" not in st.session_state:
     st.session_state.pending_queries = []
 
 
-def show_message(message: dict) -> None:
+walk_map_container = st.container()
+
+
+def show_message(message: dict, message_index: int) -> None:
+    """채팅과 추천 매장의 메뉴를 표시한다."""
     with st.chat_message(message["role"]):
         st.text(message["content"])
         if message["role"] == "assistant":
             if message.get("restaurants"):
                 st.markdown("**식당 검색 결과**")
-                st.caption("메뉴와 후기에 기반해 찾은 후보입니다. 메뉴와 좌석은 방문 전에 확인해 주세요.")
-                for match in message["restaurants"]:
-                    st.markdown(f"**{match['name']}**")
-                    st.text(match["content"])
-                    for url in match["source_url"].split(", "):
-                        if url.startswith("https://"):
-                            st.markdown(f"[자료 출처]({url})")
+                for rank, match in enumerate(message["restaurants"], 1):
+                    menu = match.get("recommended_menu", "")
+                    title = f"{rank}. {match['name']}" + (f" · {menu}" if menu else "")
+                    if match.get("price_label"):
+                        title += f" · {match['price_label']}"
+                    st.markdown(f"**{title}**")
+                    if reason := match.get("recommendation_reason"):
+                        st.write(" ".join(reason.split()))
+                    links = [url for url in match["source_url"].split(", ") if url.startswith("https://")]
+                    if links:
+                        st.caption(" · ".join(f"[출처 {i}]({url})" for i, url in enumerate(links, 1)))
+                    restaurant_id = match["restaurant_id"]
+                    show_menu(restaurant_id, key=f"menu-{message_index}-{restaurant_id}")
+                    if restaurant_id in walk_routes():
+                        st.button("지도에서 약도 보기", key=f"walk-{message_index}-{restaurant_id}",
+                                  on_click=select_walk, args=(restaurant_id,))
             nodes = " → ".join(message.get("nodes", [])) or "없음"
             tools = ", ".join(message.get("tools", [])) or "없음"
             st.caption(f"지난 노드: {nodes} | 호출한 도구: {tools}")
 
 
-for message in st.session_state.messages:
-    show_message(message)
+for message_index, message in enumerate(st.session_state.messages):
+    show_message(message, message_index)
 
-query = st.chat_input("예: 비 오는 날 3명이서 순헌관 근처에서 불고기를 먹고 싶어요.")
+query = st.chat_input("예: 3명이 총 3만원으로 따뜻한 국물 먹고 싶어요.")
 if query and query.strip():
     user_message = {"role": "user", "content": query}
     queries = st.session_state.pending_queries + [query]
     result = make_response(queries)
     st.session_state.pending_queries = [] if result["passed"] else queries
     assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", [])}
+    if assistant_message["restaurants"]:
+        select_walk("")
     for message in (user_message, assistant_message):
         st.session_state.messages.append(message)
-        show_message(message)
+        show_message(message, len(st.session_state.messages) - 1)
+
+
+latest_recommendations = next(
+    (message["restaurants"] for message in reversed(st.session_state.messages)
+     if message.get("restaurants")),
+    [],
+)
+with walk_map_container:
+    show_walk_map([match["restaurant_id"] for match in latest_recommendations])

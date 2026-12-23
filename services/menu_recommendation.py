@@ -1,0 +1,182 @@
+"""Solar가 선택한 메뉴를 저장된 식당 근거와 대조한다."""
+import json
+import re
+from pathlib import Path
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_upstage import ChatUpstage
+from pydantic import BaseModel, Field
+
+from integrations.restaurants import RestaurantMatch, menu_prices
+
+PROMPT = Path(__file__).resolve().parents[1] / "prompts" / "menu_recommendation.md"
+WARM = re.compile(r"따뜻|뜨끈|뜨거|따끈")
+WARM_DISH = re.compile(r"국밥|갈비탕|설렁탕|곰탕|감자탕|해장국|순댓국|순대국|육개장|삼계탕|닭한마리|매운탕|어묵탕|[가-힣]+탕|[가-힣]+국|찌개|전골|마라탕|우동|쌀국수|칼국수|수제비|라멘|짬뽕|온면")
+COLD_DISH = re.compile(r"냉면|냉우동|냉쌀국수|냉국|냉모밀|냉소바|냉라멘|냉짬뽕|냉칼국수|냉콩국수|콩국수|모밀|소바|비빔|물회|냉채|차가|아이스|덮밥|볶음밥")
+
+
+class Choice(BaseModel):
+    restaurant_id: str
+    evidence_index: int = Field(ge=0)
+    menu: str = Field(min_length=2, max_length=60)
+    reason: str = Field(min_length=2, max_length=220)
+
+
+class MenuChoices(BaseModel):
+    choices: list[Choice] = Field(max_length=6)
+
+
+class MenuRecommendationError(Exception):
+    """메뉴 판단을 실행할 수 없을 때 알린다."""
+
+
+def wants_warm_broth(queries: list[str]) -> bool:
+    """사용자가 따뜻한 국물이라는 명시 조건을 줬는지 확인한다."""
+    request = " ".join(queries)
+    return bool(WARM.search(request) and "국물" in request)
+
+
+def wants_general_broth(queries: list[str]) -> bool:
+    """국물 요리 종류를 지정하지 않은 따뜻한 국물 요청인지 판단한다."""
+    return wants_warm_broth(queries) and not WARM_DISH.search(" ".join(queries))
+
+
+def _broth_family(menu: str) -> str:
+    """국물 메뉴를 계열로 묶어 비슷한 후보가 반복되는 것을 막는다."""
+    for family, pattern in (
+        ("국밥", r"국밥|순대국|순댓국|해장국"),
+        ("쌀국수", r"쌀국수"),
+        ("한식 탕·국", r"탕|곰탕|설렁탕|삼계탕|육개장|국$"),
+        ("찌개·전골", r"찌개|전골"),
+        ("국물 면", r"우동|칼국수|라멘|짬뽕|온면|수제비"),
+    ):
+        if re.search(pattern, menu):
+            return family
+    return menu
+
+
+def _diverse_broth(matches: list[RestaurantMatch]) -> list[RestaurantMatch]:
+    """국밥이 있으면 먼저 표시하고 같은 계열은 한 번만 추천한다."""
+    by_family: dict[str, RestaurantMatch] = {}
+    for match in matches:
+        family = _broth_family(match.get("recommended_menu", ""))
+        by_family.setdefault(family, match)
+    preferred = ("국밥", "한식 탕·국", "찌개·전골")
+    priority = [by_family[family] for family in preferred if family in by_family]
+    return (priority + [match for family, match in by_family.items() if family not in preferred])[:3]
+
+
+def within_budget(matches: list[RestaurantMatch], limit_won: int, takeout: bool) -> list[RestaurantMatch]:
+    """상한까지 예산에 들어오는 메뉴만 모델이 선택할 수 있게 한다."""
+    eligible: dict[str, list[dict]] = {}
+    for key, name, price, kind, url, date in menu_prices():
+        if kind != ("포장·배달" if takeout else "일반"):
+            continue
+        amounts = re.fullmatch(r"([\d,]+~)?([\d,]+)원", price)
+        if not amounts or int(amounts[2].replace(",", "")) > limit_won:
+            continue
+        eligible.setdefault(key, []).append({
+            "content": f"메뉴 {name} {price}", "source_url": url, "source_kind": "price",
+            "menu_name": name, "price_label": price,
+        })
+    return [{**match, "evidence": eligible[match["restaurant_id"]]}
+            for match in matches if match["restaurant_id"] in eligible]
+
+
+def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: int = 12) -> list[RestaurantMatch]:
+    """메뉴와 업종 일치도를 우선하고 동점이면 벡터 검색 순서를 유지한다."""
+    general = wants_general_broth(queries)
+    terms = set(re.findall(r"[가-힣A-Za-z]{2,}", " ".join(queries)))
+    terms = {re.sub(r"(?:으로|이랑|하고|을|를|이|가|은|는|에|도)$", "", term) for term in terms}
+    terms -= {"메뉴", "추천", "식당", "맛집", "도보", "순헌관", "근처", "국물", "음식", "주변"}
+
+    def priority(match: RestaurantMatch) -> int:
+        """상호나 후기의 우연한 단어 일치보다 음식 관련 필드를 신뢰한다."""
+        lines = [line for source in match.get("evidence", []) for line in source["content"].splitlines()
+                 if line.startswith(("메뉴 ", "업종 "))]
+        score = 0
+        for line in lines:
+            if any(len(term) >= 2 and term in line[3:] for term in terms):
+                score = max(score, 6)
+            if general:
+                for dish in re.findall(r"[가-힣]+", line[3:]):
+                    if COLD_DISH.search(dish) or not WARM_DISH.search(dish):
+                        continue
+                    family = _broth_family(dish)
+                    if family == "국밥" and line.startswith("업종 "):
+                        score = max(score, 5)
+                    elif family in ("한식 탕·국", "찌개·전골", "국밥"):
+                        score = max(score, 3)
+                    else:
+                        score = max(score, 2)
+        return score
+
+    return sorted(matches, key=priority, reverse=True)[:limit]
+
+
+def verify_choices(
+    queries: list[str], candidates: list[RestaurantMatch], choices: list[Choice],
+) -> list[RestaurantMatch]:
+    """식당과 근거 번호, 메뉴명 및 따뜻한 국물 조건을 코드로 검증한다."""
+    by_id = {candidate["restaurant_id"]: candidate for candidate in candidates}
+    accepted: dict[str, RestaurantMatch] = {}
+    warm = wants_warm_broth(queries)
+    for choice in choices:
+        restaurant = by_id.get(choice.restaurant_id)
+        if restaurant is None or choice.restaurant_id in accepted:
+            continue
+        evidence = restaurant.get("evidence", [])
+        if choice.evidence_index >= len(evidence):
+            continue
+        source = evidence[choice.evidence_index]
+        menu = choice.menu.strip()
+        if source["source_kind"] == "price" and menu != source["menu_name"]:
+            continue
+        occurrences = list(re.finditer(r"(?<![가-힣A-Za-z0-9])" + re.escape(menu), source["content"]))
+        if len(menu) < 2 or not occurrences:
+            continue
+        if warm:
+            if not WARM_DISH.search(menu) or COLD_DISH.search(menu):
+                continue
+            if all(re.search(r"(?:냉|차가운|시원한|아이스)\s*$",
+                             source["content"][max(0, hit.start() - 9):hit.start()])
+                   for hit in occurrences):
+                continue
+        reason = choice.reason
+        if source["source_kind"] == "price" and warm:
+            reason = "따뜻한 국물 요리로, 한 사람씩 주문해도 예산 안에 들어요."
+        accepted[choice.restaurant_id] = {
+            **restaurant,
+            "content": source["content"],
+            "source_url": source["source_url"],
+            "recommended_menu": menu,
+            "price_label": source.get("price_label", ""),
+            "recommendation_reason": reason,
+            "menu_source_kind": source["source_kind"],
+        }
+    matches = list(accepted.values())
+    return _diverse_broth(matches) if wants_general_broth(queries) else matches[:3]
+
+
+def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> list[RestaurantMatch]:
+    """Solar에 후보 근거를 한 번에 전달해 추천 목록을 받는다."""
+    evidence = [
+        {"restaurant_id": item["restaurant_id"], "name": item["name"],
+         "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i}
+                      for i, source in enumerate(item.get("evidence", []))]}
+        for item in candidates if item.get("evidence")
+    ]
+    if not evidence:
+        return []
+    try:
+        prompt = PROMPT.read_text(encoding="utf-8-sig")
+        model = ChatUpstage(model="solar-pro4", temperature=0, timeout=25, max_retries=0)
+        result = model.with_structured_output(MenuChoices).invoke([
+            SystemMessage(content=prompt),
+            HumanMessage(content=json.dumps({"queries": queries, "general_warm_broth": wants_general_broth(queries), "restaurants": evidence}, ensure_ascii=False)),
+        ])
+        if not isinstance(result, MenuChoices):
+            raise ValueError("구조화 응답을 확인할 수 없습니다.")
+    except Exception as exc:
+        raise MenuRecommendationError("메뉴 조건을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.") from exc
+    return verify_choices(queries, candidates, result.choices)
