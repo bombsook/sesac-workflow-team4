@@ -36,6 +36,8 @@ if "pending_queries" not in st.session_state:
     st.session_state.pending_queries = []
 if "search_count" not in st.session_state:
     st.session_state.search_count = 0
+if "search_in_progress" not in st.session_state:
+    st.session_state.search_in_progress = False
 
 
 @lru_cache(maxsize=3)
@@ -110,6 +112,21 @@ st.html("""
             font-weight: 600;
         }
         .st-key-search_form button[kind="primaryFormSubmit"]:hover { background: #1e52b7; }
+        .st-key-search_form button[kind="primaryFormSubmit"]:disabled::before {
+            content: "";
+            display: inline-block;
+            width: 1em;
+            height: 1em;
+            margin-right: 0.45em;
+            border: 2px solid currentColor;
+            border-right-color: transparent;
+            border-radius: 50%;
+            animation: search_spin 0.8s linear infinite;
+        }
+        @keyframes search_spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) {
+            .st-key-search_form button[kind="primaryFormSubmit"]:disabled::before { animation: none; }
+        }
         .search-guide {
             margin: 0;
             padding: 0 0.9rem 0.8rem;
@@ -248,15 +265,23 @@ with search_column:
     search_panel = st.container(key="search_panel")
 
 
+def start_search() -> None:
+    """입력이 있으면 검색 중 상태를 먼저 표시한다."""
+    query = st.session_state.get("search_query", "").strip()
+    if query and not st.session_state.search_in_progress:
+        st.session_state.active_search_query = query
+        st.session_state.search_in_progress = True
+
+
 with search_panel:
     results_region = st.container(key="results_region")
     with st.container(key="search_form"):
         with st.form(f"restaurant_search_{st.session_state.search_count}", clear_on_submit=False):
             input_column, button_column = st.columns([4, 1.2], gap="small", vertical_alignment="bottom")
             with input_column:
-                query = st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="오늘 저녁, 친구들과 따뜻한 국물 어때요?", autocomplete="off", label_visibility="collapsed")
+                st.text_input("오늘, 뭐 먹고 어디 갈까요?", key="search_query", placeholder="오늘 저녁, 친구들과 따뜻한 국물 어때요?", autocomplete="off", label_visibility="collapsed", disabled=st.session_state.search_in_progress)
             with button_column:
-                submitted = st.form_submit_button("검색", type="primary", width="stretch")
+                st.form_submit_button("검색 중" if st.session_state.search_in_progress else "검색", type="primary", width="stretch", on_click=start_search, disabled=st.session_state.search_in_progress)
         st.html('<p class="search-guide">점심이나 저녁, 원하는 메뉴와 분위기를 자유롭게 알려주세요.<br>혼자라면 ‘혼밥’을 입력해 주세요. 인원 생략 시 2인 이상을 기준으로 추천해 드려요.</p>')
 
 if not has_results and st.session_state.search_count == 0:
@@ -400,7 +425,7 @@ with map_panel:
 
 
 with results_region:
-    search_query = query.strip() if submitted else ""
+    search_query = st.session_state.pop("active_search_query", "")
     if search_query:
         st.session_state.pop(MAP_KEY, None)
         st.session_state.search_count += 1
@@ -411,8 +436,11 @@ with results_region:
             loading_placeholder.html(loading_screen())
             try:
                 result = make_response(queries)
+            except Exception:
+                result = {"passed": False, "response": "검색 중 오류가 발생했어요. 잠시 후 다시 시도해 주세요.", "nodes": [], "tools": []}
             finally:
                 loading_placeholder.empty()
+                st.session_state.search_in_progress = False
         st.session_state.pending_queries = [] if result["passed"] else queries
         assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", []), "meal_time": result.get("meal_time")}
         st.session_state.messages = [assistant_message]
