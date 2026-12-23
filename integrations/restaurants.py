@@ -64,7 +64,7 @@ def _remote_matches(dsn: str, vector: list[float], limit: int) -> list[Restauran
         WITH ranked AS (
             SELECT restaurant_id, restaurant_name, content, source_url,
                    embedding OPERATOR(extensions.<=>) %s::extensions.vector AS distance
-            FROM public.soonhun_restaurant_chunks
+            FROM public.soonhun_restaurant_chunks_132
             WHERE embedding_model = %s
         ), best AS (
             SELECT DISTINCT ON (restaurant_id) *

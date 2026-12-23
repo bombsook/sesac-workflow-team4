@@ -54,6 +54,6 @@
 같은 모델로 저장된 메뉴·후기와 비교해 식당별로 가장 관련 있는 근거를 골라 최대 3곳을 보여 줍니다.
 
 - 기본 실행은 저장소의 식당 15곳과 후기 30편으로 검색합니다.
-- 공동 Supabase를 사용하려면 서버 환경에 `SOONHUN_SUPABASE_DB_URL`을 설정합니다. Streamlit Secrets에서도 같은 이름을 사용합니다.
+- 공동 Supabase를 사용하려면 서버 환경에 `SOONHUN_SUPABASE_DB_URL`을 설정합니다. Streamlit Secrets에서도 같은 이름을 사용합니다. 설정하면 도보 15분 이내 매장 132곳과 후기 34편의 벡터를 조회합니다.
 - 문서와 질문의 임베딩 모델은 모두 `hotchpotch/bekko-embedding-v1-a25m`입니다. 모델 파일이 없는 환경에서는 첫 검색 때 내려받습니다.
 - 로컬 실행은 `uv run streamlit run app.py`입니다.
