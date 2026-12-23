@@ -92,8 +92,14 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
         """자정 이후 시각을 영업 시작일 기준으로 맞춘다."""
         return [v + 1440 if overnight and v < start else v for v in _minutes(text)]
 
-    breaks = times(str(row.get("휴식시간") or ""))
-    orders = times(_orders(str(row.get("주문마감") or ""), takeout))
+    break_text = str(row.get("휴식시간") or "")
+    order_text = _orders(str(row.get("주문마감") or ""), takeout)
+    breaks = times(break_text)
+    orders = times(order_text)
+    uncertain = any(re.search(r"전화|문의|확인|미정|변동|재료\s*소진|유\s*[ㆍ·/]\s*무", text)
+                    for text in (break_text, order_text))
+    if break_text.strip() and not breaks and not re.search(r"없이|없습니다|없음", break_text):
+        uncertain = True
     events = [(end, "영업 종료")]
     lower, upper = start, end
     if len(breaks) % 2:
@@ -115,6 +121,8 @@ def _status(row: dict, current: int, takeout: bool) -> str | None:
             events.append((cutoff, "주문 마감"))
     alerts = [f"{kind} {v // 60 % 24:02}:{v % 60:02}까지 {v-current}분"
               for v, kind in sorted(events) if 0 < v - current <= 30]
+    if uncertain:
+        alerts.insert(0, UNKNOWN)
     return " · ".join(alerts) or "영업시간 내"
 
 
