@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 
 from services.response import make_response
 from services.restaurant_menu import show_menu
-from services.walk_map import select_walk, show_walk_map, walk_routes
+from services.walk_map import catalog_id, select_walk, show_walk_map, walk_routes
 
 
 st.title("상황에 맞는 식당 찾기")
@@ -51,10 +51,13 @@ def show_message(message: dict, message_index: int) -> None:
                     if links:
                         st.caption(" · ".join(f"[출처 {i}]({url})" for i, url in enumerate(links, 1)))
                     restaurant_id = match["restaurant_id"]
-                    show_menu(restaurant_id, key=f"menu-{message_index}-{restaurant_id}")
-                    if restaurant_id in walk_routes():
+                    detail_id = catalog_id(restaurant_id, match["name"])
+                    show_menu(detail_id, key=f"menu-{message_index}-{restaurant_id}")
+                    if detail_id in walk_routes():
                         st.button("지도에서 약도 보기", key=f"walk-{message_index}-{restaurant_id}",
-                                  on_click=select_walk, args=(restaurant_id,))
+                                  on_click=select_walk, args=(detail_id,))
+                    else:
+                        st.caption("이 매장의 저장된 도보 경로가 없어요.")
             nodes = " → ".join(message.get("nodes", [])) or "없음"
             tools = ", ".join(message.get("tools", [])) or "없음"
             st.caption(f"지난 노드: {nodes} | 호출한 도구: {tools}")
@@ -83,4 +86,4 @@ latest_recommendations = next(
     [],
 )
 with walk_map_container:
-    show_walk_map([match["restaurant_id"] for match in latest_recommendations])
+    show_walk_map([catalog_id(match["restaurant_id"], match["name"]) for match in latest_recommendations])
