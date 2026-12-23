@@ -17,7 +17,7 @@ env_path = Path(__file__).resolve().parent / ".env"
 if env_path.is_file():
     load_dotenv(env_path)
 try:
-    for name in ("UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "CONCEPT_THRESHOLD", "PARTY_THRESHOLD", "SOONHUN_SUPABASE_DB_URL"):
+    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "CONCEPT_THRESHOLD", "PARTY_THRESHOLD", "SOONHUN_SUPABASE_DB_URL"):
         if not os.environ.get(name) and name in st.secrets:
             os.environ[name] = str(st.secrets[name])
 except FileNotFoundError:

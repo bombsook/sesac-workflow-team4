@@ -37,7 +37,7 @@ def classify(state: WorkflowState) -> dict:
     text = (
         f"콘셉트: {result.concept_score:.0%} (기준 {settings.concept_threshold:.0%}, {'통과' if concept_ok else '미통과'})\n"
         f"인원 명세: {result.party_score:.0%} (기준 {settings.party_threshold:.0%}, {'통과' if party_ok else '미통과'})\n"
-        "점수는 Solar의 자체 추정치이며 검증된 확률이 아닙니다."
+        "점수는 모델의 자체 추정치이며 검증된 확률이 아닙니다."
     )
     missing = []
     if not concept_ok:
