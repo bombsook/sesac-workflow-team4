@@ -28,7 +28,8 @@ env_path = Path(__file__).resolve().parent / ".env"
 if env_path.is_file():
     load_dotenv(env_path)
 try:
-    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE", "WEATHER_LONGITUDE", "SOONHUN_SUPABASE_DB_URL"):
+    for name in ("TIMELY_API_KEY", "TIMELY_BASE_URL", "UPSTAGE_API_KEY", "WEATHER_LATITUDE",
+                 "WEATHER_LONGITUDE", "SOONHUN_SUPABASE_DB_URL", "SOONHUN_VERIFY_V2"):
         if not os.environ.get(name) and name in st.secrets:
             os.environ[name] = str(st.secrets[name])
 except FileNotFoundError:
@@ -306,6 +307,12 @@ def show_message(message: dict, message_index: str) -> None:
                 if match.get("price_label"):
                     title += f" · {match['price_label']}"
                 st.markdown(f"**{title}**")
+                if label := match.get("visit_label"):
+                    display = st.warning if "확인 필요" in label or "까지" in label else st.caption
+                    display(f"{label} [도구]")
+                    url = match.get("hours_url", "")
+                    source = f"[영업시간 출처]({url}) · " if url.startswith(("https://", "http://")) else ""
+                    st.caption(source + "수집한 시간표 기준으로 실제 영업 여부와 다를 수 있어요.")
                 if reason := match.get("recommendation_reason"):
                     st.write(" ".join(reason.split()))
                 links = [url for url in match["source_url"].split(", ") if url.startswith("https://")]
