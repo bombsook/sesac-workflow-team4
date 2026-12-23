@@ -31,6 +31,17 @@ def walk_routes() -> dict[str, WalkRoute]:
     return {row["id"]: row for row in json.loads(ROUTES_FILE.read_text(encoding="utf-8"))}
 
 
+def catalog_id(restaurant_id: str, name: str) -> str:
+    """로컬 매장명과 정확히 일치하는 경로 ID를 연결한다."""
+    routes = walk_routes()
+    if restaurant_id in routes or not restaurant_id.startswith("R"):
+        return restaurant_id
+    normalized = "".join(name.split()).casefold()
+    matches = [key for key, route in routes.items()
+               if "".join(route["name"].split()).casefold() == normalized]
+    return matches[0] if len(matches) == 1 else restaurant_id
+
+
 def select_walk(restaurant_id: str) -> None:
     """추천 카드에서 누른 매장을 공용 지도에 선택한다."""
     st.session_state[MAP_KEY] = restaurant_id

@@ -1,5 +1,7 @@
 """공개 플레이스 메뉴판에서 매장별 가격을 조회한다."""
+import csv
 import re
+from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import TypedDict
 
@@ -58,6 +60,14 @@ def lookup_menu(restaurant_id: str) -> tuple[list[MenuItem], str, str]:
     return items, datetime.now(KST).strftime("%Y-%m-%d %H:%M"), menu_type
 
 
+@st.cache_data
+def saved_menu_snapshot(restaurant_id: str) -> list[tuple]:
+    """앱에 포함한 가격표에서 확인된 매장의 기록을 읽는다."""
+    path = Path(__file__).resolve().parents[1] / "data" / "restaurant_menu_prices.csv"
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return [(row[0], *row[2:]) for row in csv.reader(file) if row and row[0] == restaurant_id]
+
+
 def show_menu(restaurant_id: str, key: str) -> None:
     """메뉴 보기 영역을 열 때만 가격과 원본 출처를 화면에 표시한다."""
     panel = st.expander("메뉴·가격 보기", key=key, on_change="rerun")
@@ -68,6 +78,8 @@ def show_menu(restaurant_id: str, key: str) -> None:
             saved = menu_prices(restaurant_id)
         except RestaurantSearchError:
             saved = []
+        if not saved:
+            saved = saved_menu_snapshot(restaurant_id)
         if saved:
             st.dataframe([{"메뉴": name, "가격": price, "구분": kind} for _, name, price, kind, _, _ in saved],
                          hide_index=True, width="stretch")
