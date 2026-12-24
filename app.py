@@ -485,6 +485,8 @@ def show_message(message: dict, message_index: str) -> None:
     ).strip()
     if response:
         st.text(response)
+    if suggestion := message.get("suggestion"):
+        st.button(f"‘{suggestion}’ 검색하기", on_click=start_search, args=(suggestion,))
     if message.get("retry"):
         st.button("다시 시도", on_click=start_search, args=(message["retry"],))
     elif message.get("empty"):
@@ -652,7 +654,7 @@ with results_region:
         if not retry:
             st.session_state.pending_queries = [] if result["passed"] else queries
         assistant_message = {"role": "assistant", "content": result["response"], "nodes": result["nodes"], "tools": result["tools"], "restaurants": result.get("restaurants", []), "meal_time": result.get("meal_time")}
-        assistant_message.update(empty=empty, retry=search_query if retry else "")
+        assistant_message.update(suggestion=result.get("suggestion"), empty=empty, retry=search_query if retry else "")
         st.session_state.completed_query = search_query
         st.session_state.messages = [assistant_message]
         st.rerun()

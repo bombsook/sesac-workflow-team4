@@ -32,9 +32,10 @@ def walk_routes() -> dict[str, WalkRoute]:
     return {row["id"]: row for row in json.loads(ROUTES_FILE.read_text(encoding="utf-8"))}
 
 
-def catalog_id(restaurant_id: str, name: str) -> str:
+def catalog_id(restaurant_id: str, name: str, routes: dict[str, WalkRoute] | None = None) -> str:
     """로컬 매장명과 정확히 일치하는 경로 ID를 연결한다."""
-    routes = walk_routes()
+    if routes is None:
+        routes = walk_routes()
     if restaurant_id in routes or not restaurant_id.startswith("R"):
         return restaurant_id
     normalized = "".join(name.split()).casefold()

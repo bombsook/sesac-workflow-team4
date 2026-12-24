@@ -19,4 +19,5 @@ dependencies = [
     # ?붾㈃怨?諛고룷
     "streamlit>=1.67",
     "requests>=2.34.2",
+    "holidays>=0.111",
 ]

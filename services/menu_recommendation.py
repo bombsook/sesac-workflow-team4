@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from integrations.timely_chat import timely_chat
 from pydantic import BaseModel, Field
 
+from services.search_terms import allowed_menu, dish_key
 from integrations.restaurants import RestaurantMatch, menu_prices
 
 LOGGER = logging.getLogger(__name__)
@@ -116,7 +117,7 @@ def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: i
                  if line.startswith(("메뉴 ", "업종 "))]
         score = 0
         for line in lines:
-            if any(len(term) >= 2 and re.sub(r"\s+", "", term).casefold() in re.sub(r"\s+", "", line[3:]).casefold() for term in terms):
+            if any(len(term) >= 2 and dish_key(term) in dish_key(line[3:]) for term in terms):
                 score = max(score, 6)
             if general:
                 for dish in re.findall(r"[가-힣]+", line[3:]):
@@ -159,7 +160,7 @@ def verify_choices(
         if source["source_kind"] == "price" and menu != source["menu_name"]:
             continue
         occurrences = list(re.finditer(r"(?<![가-힣A-Za-z0-9])" + r"\s*".join(re.escape(c) for c in re.sub(r"\s+", "", menu)), source["content"]))
-        if len(menu) < 2 or not occurrences:
+        if len(menu) < 2 or not occurrences or not allowed_menu(" ".join(queries), menu):
             continue
         if warm:
             if not WARM_DISH.search(menu) or COLD_DISH.search(menu):
@@ -189,11 +190,30 @@ def verify_choices(
 
 def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> list[RestaurantMatch]:
     """타임리에 후보 근거를 한 번에 전달해 추천 목록을 받는다."""
+    query = " ".join(queries)
+    terms = [dish_key(term) for term in query.split() if len(term) > 1]
+
+    def relevant(item: RestaurantMatch) -> list[tuple[int, dict]]:
+        """원본 근거 번호를 유지하며 메뉴 일치 항목과 벡터 상위 근거를 보낸다."""
+        sources = list(enumerate(item.get("evidence", [])))
+        selected = []
+        count = 0
+        for index, source in sources:
+            name = source.get("menu_name") or ""
+            if name and source["source_kind"] in {"menu", "price"}:
+                if not allowed_menu(query, name):
+                    continue
+                if count >= 6 and not any(term in dish_key(name) or dish_key(name) in term for term in terms):
+                    continue
+                count += 1
+            selected.append((index, source))
+        return selected
+
     evidence = [
         {"restaurant_id": item["restaurant_id"], "name": item["name"],
          "evidence": [{"content": source["content"], "source_kind": source["source_kind"], "evidence_index": i,
                        "menu_id": source.get("menu_id"), "menu_name": source.get("menu_name")}
-                      for i, source in enumerate(item.get("evidence", []))
+                      for i, source in relevant(item)
                       if not (source["source_kind"] == "visitor" and "본문언급어_긍정여부미판정" in source["content"])]}
         for item in candidates if item.get("evidence")
     ]
