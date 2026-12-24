@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.12.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -1086,11 +1086,11 @@ dependencies = [
     { name = "langchain-postgres" },
     { name = "langchain-typesafe" },
     { name = "langchain-upstage" },
+    { name = "langgraph" },
     { name = "langgraph-checkpoint-sqlite" },
     { name = "pydantic" },
     { name = "pypdf" },
     { name = "python-dotenv" },
-    { name = "requests" },
     { name = "streamlit" },
 ]
 
@@ -1100,11 +1100,11 @@ requires-dist = [
     { name = "langchain-postgres", specifier = ">=0.0.19" },
     { name = "langchain-typesafe", specifier = ">=0.1.0" },
     { name = "langchain-upstage", specifier = ">=0.7.7" },
+    { name = "langgraph", specifier = ">=1.2" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.1" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pypdf", specifier = ">=5.0" },
     { name = "python-dotenv", specifier = ">=1.0" },
-    { name = "requests", specifier = ">=2.34.2" },
     { name = "streamlit", specifier = ">=1.67" },
 ]
 
