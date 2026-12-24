@@ -197,13 +197,22 @@ def find_restaurants_by_name(query: str, *, menu_lookup: bool = False) -> list[R
         SELECT restaurant_id, restaurant_name, content, source_url, metadata->'hours',
                metadata #>> '{store,영업판정주의}', metadata #>> '{store,영업출처}'
         FROM profiles
-        WHERE needle = %s OR (length(needle) >= 2 AND strpos(%s, needle) > 0
+        WHERE needle = %s
+           OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(metadata #> '{store,별칭}') = 'array'
+                         THEN metadata #> '{store,별칭}' ELSE '[]'::jsonb END
+                ) AS aliases(alias_name)
+                WHERE lower(regexp_replace(alias_name, '[[:space:]]+', '', 'g')) = %s
+           )
+           OR (length(needle) >= 2 AND strpos(%s, needle) > 0
             AND split_part(%s, needle, 2) !~ '^(말고|제외|빼고)')
         ORDER BY length(needle) DESC, restaurant_id LIMIT 4
     """
     try:
         with psycopg.connect(dsn, connect_timeout=8, options="-c statement_timeout=8000") as conn:
-            rows = conn.execute(sql, (normalized,) * 3).fetchall()
+            rows = conn.execute(sql, (normalized,) * 4).fetchall()
             if rows:
                 return [{"restaurant_id": key, "name": name, "content": content, "source_url": url,
                          "hours": hours or [], "hours_note": note or "", "hours_url": source or url}
