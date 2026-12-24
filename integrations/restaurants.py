@@ -2,6 +2,9 @@
 import json
 import os
 import re
+from functools import lru_cache
+from time import monotonic
+from psycopg_pool import ConnectionPool
 from collections.abc import Callable
 from typing import NotRequired, TypedDict
 
@@ -9,6 +12,21 @@ from langchain_upstage import UpstageEmbeddings
 
 MODEL_NAME = "solar-embedding-2"
 VECTOR_SIZE = 1024
+
+
+@lru_cache(maxsize=2)
+def pool(dsn: str) -> ConnectionPool:
+    """동시 검색 수에 맞춰 공동 DB 연결을 재사용한다."""
+    return ConnectionPool(dsn, min_size=0, max_size=6, timeout=8, max_idle=90,
+                          check=ConnectionPool.check_connection,
+                          kwargs={"connect_timeout": 6, "autocommit": True, "prepare_threshold": None,
+                                  "options": "-c statement_timeout=8000"})
+
+
+@lru_cache(maxsize=128)
+def query_vector(sentence: str) -> list[float]:
+    """반복 검색 문장의 임베딩을 제한된 개수만 보관한다."""
+    return UpstageEmbeddings(model=MODEL_NAME, max_retries=0, request_timeout=10).embed_query(sentence)
 
 
 class MenuEvidence(TypedDict):
@@ -45,23 +63,25 @@ CandidateSelector = Callable[[list[RestaurantMatch]], list[RestaurantMatch]]
 
 def _remote_matches(
     dsn: str, vector: list[float], limit: int, select: CandidateSelector | None = None,
+    ids: list[str] | None = None,
+    weekdays: list[str] | None = None,
 ) -> list[RestaurantMatch]:
     """벡터 순으로 가벼운 후보를 검토하고 통과한 매장의 근거만 조회한다."""
-    import psycopg
-
     shortlist_sql = """
         WITH menus AS (
             SELECT restaurant_id, string_agg(metadata->>'메뉴', ', ') AS names
             FROM public.soonhun_chunks_v2 WHERE source_kind = 'menu' GROUP BY restaurant_id
         )
-        SELECT p.restaurant_id, restaurant_name, substring(content from '업종 [^\n]+'),
+        SELECT p.restaurant_id, restaurant_name, split_part(content, chr(10), 2) || chr(10) || split_part(content, chr(10), 3),
                names, metadata #>> '{store,영업판정주의}',
                (SELECT jsonb_agg(jsonb_build_array(
-                    h->>'요일또는구분', h->>'예외일', h->>'조회일', h->>'휴무', h->>'시작',
+                    h->>'요일또는구분', h->>'예외일', coalesce(h->>'적용연도', h->>'조회일'), h->>'휴무', h->>'시작',
                     h->>'종료', h->>'익일종료', h->>'휴식시간', h->>'주문마감'))
-                FROM jsonb_array_elements(metadata->'hours') h)
+                FROM jsonb_array_elements(metadata->'hours') h
+                WHERE %s::text[] IS NULL OR h->>'요일또는구분' = ANY(%s::text[])
+                   OR coalesce(h->>'예외일','') <> '')
         FROM public.soonhun_chunks_v2 p LEFT JOIN menus USING (restaurant_id)
-        WHERE source_kind='profile' AND embedding_model=%s
+        WHERE source_kind='profile' AND embedding_model=%s AND (%s::text[] IS NULL OR p.restaurant_id = ANY(%s::text[]))
         ORDER BY embedding OPERATOR(extensions.<=>) %s::extensions.vector, p.restaurant_id LIMIT %s
     """
     sql = """
@@ -98,20 +118,21 @@ def _remote_matches(
         FROM profiles p JOIN grouped g USING (restaurant_id)
         ORDER BY p.distance, p.restaurant_id;
     """
-    with psycopg.connect(dsn, connect_timeout=8, options="-c statement_timeout=8000") as conn:
+    with pool(dsn).connection() as conn:
         encoded = json.dumps(vector)
         fields = ("요일또는구분", "예외일", "조회일", "휴무", "시작", "종료", "익일종료", "휴식시간", "주문마감")
         candidates: list[RestaurantMatch] = []
-        for key, name, category, menus, note, hours in conn.execute(shortlist_sql, (MODEL_NAME, encoded, limit)):
+        for key, name, category, menus, note, hours in conn.execute(shortlist_sql, (weekdays, weekdays, MODEL_NAME, ids, ids, encoded, limit)):
             candidates.append({
-                "restaurant_id": key, "name": name, "content": "", "source_url": "",
+                "restaurant_id": key, "name": name, "content": category or "", "source_url": "",
                 "hours": [dict(zip(fields, row)) for row in hours or []], "hours_note": note or "",
                 "evidence": [{"source_kind": "profile", "source_url": "",
                               "content": f"{category or ''}\n메뉴 {menus or ''}"}],
             })
-        chosen = select(candidates) if select else candidates
-        if not chosen:
-            return []
+    chosen = select(candidates) if select else candidates
+    if not chosen:
+        return []
+    with pool(dsn).connection() as conn:
         ids = [item["restaurant_id"] for item in chosen]
         rows = conn.execute(sql, (encoded, MODEL_NAME, ids)).fetchall()
     if os.getenv("SOONHUN_VERIFY_V2") == "1":
@@ -140,16 +161,18 @@ def _remote_matches(
 
 def search_restaurants(
     sentence: str, limit: int = 3, select: CandidateSelector | None = None,
+    ids: list[str] | None = None,
+    weekdays: list[str] | None = None,
 ) -> list[RestaurantMatch]:
     """공동 V2 DB에서만 식당을 검색한다."""
     dsn = os.getenv("SOONHUN_SUPABASE_DB_URL", "").strip()
     if not dsn:
         raise RestaurantSearchError("식당 DB 연결 설정이 없습니다. 관리자에게 문의해 주세요.")
     try:
-        vector = UpstageEmbeddings(model=MODEL_NAME, max_retries=0, request_timeout=10).embed_query(sentence)
+        vector = query_vector(sentence)
         if len(vector) != VECTOR_SIZE:
             raise ValueError("임베딩 차원 불일치")
-        return _remote_matches(dsn, vector, limit, select)
+        return _remote_matches(dsn, vector, limit, select, ids, weekdays)
     except Exception as exc:
         raise RestaurantSearchError("식당 검색에 실패했어요. 잠시 후 다시 시도해 주세요.") from exc
 
@@ -168,12 +191,14 @@ def menu_prices(restaurant_id: str | None = None, *, ids: list[str] | None = Non
         FROM public.soonhun_chunks_v2
         WHERE source_kind = 'menu' AND NULLIF(trim(metadata->>'메뉴'), '') IS NOT NULL
     """
+    if ids is not None:
+        sql += " AND metadata->>'가격표시' ~ '[0-9]' AND metadata->>'자료구분' IN ('일반','포장·배달','기존자료')"
     if restaurant_id:
         sql += " AND restaurant_id = %s"
     elif ids is not None:
         sql += " AND restaurant_id = ANY(%s)"
     try:
-        with psycopg.connect(dsn, connect_timeout=8, options="-c statement_timeout=8000") as conn:
+        with pool(dsn).connection() as conn:
             return conn.execute(sql + " ORDER BY restaurant_id, menu_name, price_label",
                                 (restaurant_id,) if restaurant_id else (ids,) if ids is not None else (),
                                 ).fetchall()
@@ -181,7 +206,30 @@ def menu_prices(restaurant_id: str | None = None, *, ids: list[str] | None = Non
         raise RestaurantSearchError("가격표를 조회하지 못했어요. 잠시 후 다시 시도해 주세요.") from exc
 
 
-def find_restaurants_by_name(query: str, *, menu_lookup: bool = False) -> list[RestaurantMatch]:
+@lru_cache(maxsize=2)
+def _directory(dsn: str, interval: int) -> tuple[tuple[str, str, list[str]], ...]:
+    """매장 이름과 등록 별칭만 5분 단위로 조회한다."""
+    with pool(dsn).connection() as conn:
+        return tuple(conn.execute("""
+            SELECT restaurant_id, restaurant_name, metadata #> '{store,별칭}'
+            FROM public.soonhun_chunks_v2 WHERE source_kind='profile'
+            ORDER BY length(restaurant_name) DESC, restaurant_id
+        """).fetchall())
+
+
+def directory() -> tuple[tuple[str, str, list[str]], ...]:
+    """직접 검색에 사용하는 매장 목록을 반환한다."""
+    import psycopg
+    dsn = os.getenv("SOONHUN_SUPABASE_DB_URL", "").strip()
+    if not dsn:
+        raise RestaurantSearchError("식당 DB 연결 설정이 없습니다.")
+    try:
+        return _directory(dsn, int(monotonic() // 300))
+    except psycopg.Error as exc:
+        raise RestaurantSearchError("매장 정보를 조회하지 못했어요. 잠시 후 다시 시도해 주세요.") from exc
+
+
+def find_restaurants_by_name(query: str, *, menu_lookup: bool = False, store_ids: list[str] | None = None) -> list[RestaurantMatch]:
     """V2에서 매장명을 우선 조회하고 단일 메뉴 요청은 메뉴판으로 검증한다."""
     import psycopg
 
@@ -189,30 +237,21 @@ def find_restaurants_by_name(query: str, *, menu_lookup: bool = False) -> list[R
     if not dsn:
         raise RestaurantSearchError("식당 DB 연결 설정이 없습니다.")
     normalized = re.sub(r"\s+", "", query).casefold()
+    if store_ids is None:
+        store_ids = [key for key, name, aliases in directory()
+                     if normalized in {re.sub(r"\s+", "", n).casefold() for n in [name, *(aliases or [])]}]
+    if not store_ids and (not menu_lookup or not re.fullmatch(r"[가-힣]{2,14}", normalized)):
+        return []
     sql = """
-        WITH profiles AS (
-            SELECT *, lower(regexp_replace(restaurant_name, '[[:space:]]+', '', 'g')) AS needle
-            FROM public.soonhun_chunks_v2 WHERE source_kind='profile'
-        )
         SELECT restaurant_id, restaurant_name, content, source_url, metadata->'hours',
                metadata #>> '{store,영업판정주의}', metadata #>> '{store,영업출처}'
-        FROM profiles
-        WHERE needle = %s
-           OR EXISTS (
-                SELECT 1
-                FROM jsonb_array_elements_text(
-                    CASE WHEN jsonb_typeof(metadata #> '{store,별칭}') = 'array'
-                         THEN metadata #> '{store,별칭}' ELSE '[]'::jsonb END
-                ) AS aliases(alias_name)
-                WHERE lower(regexp_replace(alias_name, '[[:space:]]+', '', 'g')) = %s
-           )
-           OR (length(needle) >= 2 AND strpos(%s, needle) > 0
-            AND split_part(%s, needle, 2) !~ '^(말고|제외|빼고)')
-        ORDER BY length(needle) DESC, restaurant_id LIMIT 4
+        FROM public.soonhun_chunks_v2
+        WHERE source_kind='profile' AND restaurant_id = ANY(%s)
+        ORDER BY array_position(%s::text[],restaurant_id) LIMIT 4
     """
     try:
-        with psycopg.connect(dsn, connect_timeout=8, options="-c statement_timeout=8000") as conn:
-            rows = conn.execute(sql, (normalized,) * 4).fetchall()
+        with pool(dsn).connection() as conn:
+            rows = conn.execute(sql, (store_ids, store_ids)).fetchall() if store_ids else []
             if rows:
                 return [{"restaurant_id": key, "name": name, "content": content, "source_url": url,
                          "hours": hours or [], "hours_note": note or "", "hours_url": source or url}
@@ -220,15 +259,16 @@ def find_restaurants_by_name(query: str, *, menu_lookup: bool = False) -> list[R
             if not menu_lookup or not re.fullmatch(r"[가-힣]{2,14}", normalized):
                 return []
             # 단일 메뉴명은 판매 메뉴판에서 확인하고 복합 요청은 기존 추천 과정에 맡긴다.
+            normalized = normalized.replace("돈까스", "돈가스").replace("돈카츠", "돈가스")
             menu_sql = """
                 WITH dishes AS (
                     SELECT restaurant_id, metadata->>'메뉴' AS dish, source_url,
-                           regexp_replace(metadata->>'메뉴', '[[:space:]]+', '', 'g') AS compact
+                           replace(replace(regexp_replace(metadata->>'메뉴', '[[:space:]]+', '', 'g'), '돈까스','돈가스'),'돈카츠','돈가스') AS compact
                     FROM public.soonhun_chunks_v2
                     WHERE source_kind='menu' AND metadata->>'자료구분' IS DISTINCT FROM '포장·배달'
                 ), hits AS (
                     SELECT DISTINCT ON (restaurant_id) restaurant_id, dish, source_url, compact
-                    FROM dishes WHERE compact=%s OR (strpos(compact,%s)>0 AND %s ~ '(볶음|국밥|찌개|정식|덮밥|칼국수|쌀국수|냉면|돈까스|돈카츠|삼겹살|제육)$')
+                    FROM dishes WHERE compact=%s OR (strpos(compact,%s)>0 AND %s ~ '(볶음|국밥|찌개|정식|덮밥|칼국수|쌀국수|냉면|돈가스|삼겹살|제육)$')
                     ORDER BY restaurant_id, length(compact), dish
                 )
                 SELECT p.restaurant_id, p.restaurant_name, h.dish, h.source_url, p.metadata->'hours',
