@@ -1,22 +1,22 @@
 [project]
 name = "sesac-workflow"
 version = "0.1.0"
-description = "숙명여대 SeSAC AI 과정 미니 프로젝트 2 문서 기반 워크플로"
+description = "?숇챸?щ? SeSAC AI 怨쇱젙 誘몃땲 ?꾨줈?앺듃 2 臾몄꽌 湲곕컲 ?뚰겕?뚮줈"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "python-dotenv>=1.0",
     "langchain-upstage>=0.7.7",
     "pydantic>=2.11",
-    # 8~10일차: RAG(PDF, Supabase pgvector)
+    # 8~10?쇱감: RAG(PDF, Supabase pgvector)
     "langchain-postgres>=0.0.19",
     "pypdf>=5.0",
-    # 11일차: LangGraph 그래프와 체크포인터
-    "langgraph>=1.2",
+    # 11?쇱감: LangGraph 洹몃옒?꾩? 泥댄겕?ъ씤??    "langgraph>=1.2",
     "langgraph-checkpoint-sqlite>=3.1",
-    # 10~11일차: 에이전트(create_agent)와 Jev 분류(쓰는 팀만)
+    # 10~11?쇱감: ?먯씠?꾪듃(create_agent)? Jev 遺꾨쪟(?곕뒗 ?留?
     "langchain>=1.5,<1.6",
     "langchain-typesafe>=0.1.0",
-    # 화면과 배포
+    # ?붾㈃怨?諛고룷
     "streamlit>=1.67",
+    "requests>=2.34.2",
 ]
