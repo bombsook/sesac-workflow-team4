@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -216,6 +216,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/48/77/886f09e91a5eadb054ce03b8855323cd2a72f20db76ab4119e0ecda65eef/hf_xet-1.8.0-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1ebaf248c9bef8bb0c9d1d8d71db1fdf0cac14f922cc7a936a81adbf12eb5f01", size = 4500689, upload-time = "2026-10-30T10:04:28.394Z" },
     { url = "https://files.pythonhosted.org/packages/97/4d/2c76a992b370ff77d0b5219275779f8c9a7dabb8ee649deb265dfed84d0f/hf_xet-1.8.0-cp38-abi3-win_amd64.whl", hash = "sha256:92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec", size = 3911559, upload-time = "2026-10-30T10:04:30.165Z" },
     { url = "https://files.pythonhosted.org/packages/87/91/fdb1454a43eff8011047d176ada2f0fb4926cf3d74b87357ff35793f6d98/hf_xet-1.8.0-cp38-abi3-win_arm64.whl", hash = "sha256:42b66fdc688eaa4ff3eb77dc9275e5a0f1258ecc9fdd083ddaf43bb49bec925b", size = 3738458, upload-time = "2026-10-30T10:04:31.882Z" },
+]
+
+[[package]]
+name = "holidays"
+version = "0.111"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "python-dateutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cf/78/36a8a5913b8db1c61e6de5e804f224aef9913646749bc03dbcc8aba1898c/holidays-0.111.tar.gz", hash = "sha256:6e1708204b0abe0c919e6c71472f36abbcbb7aa2afbe895c31ecb041c2278b18", size = 1319357, upload-time = "2026-12-15T20:09:39.529Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/64/629403e1a1916d0ecb5e65ee54c60c7f585618d07148143255fe85598aaf/holidays-0.111-py3-none-any.whl", hash = "sha256:5c3efd8f343c786df333e65b38d98661d584207349ebaaa75426131067ebb504", size = 2121271, upload-time = "2026-12-15T20:09:37.124Z" },
 ]
 
 [[package]]
@@ -1082,29 +1094,31 @@ name = "sesac-workflow"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "holidays" },
     { name = "langchain" },
     { name = "langchain-postgres" },
     { name = "langchain-typesafe" },
     { name = "langchain-upstage" },
-    { name = "langgraph" },
     { name = "langgraph-checkpoint-sqlite" },
     { name = "pydantic" },
     { name = "pypdf" },
     { name = "python-dotenv" },
+    { name = "requests" },
     { name = "streamlit" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "holidays", specifier = ">=0.111" },
     { name = "langchain", specifier = ">=1.5,<1.6" },
     { name = "langchain-postgres", specifier = ">=0.0.19" },
     { name = "langchain-typesafe", specifier = ">=0.1.0" },
     { name = "langchain-upstage", specifier = ">=0.7.7" },
-    { name = "langgraph", specifier = ">=1.2" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.1" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pypdf", specifier = ">=5.0" },
     { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "requests", specifier = ">=2.34.2" },
     { name = "streamlit", specifier = ">=1.67" },
 ]
 
