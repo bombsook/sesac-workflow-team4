@@ -50,7 +50,7 @@
 | 매장 검색과 가격 조회 | Supabase PostgreSQL, pgvector, psycopg |
 | 도보 지도 | Leaflet, OpenStreetMap, 네이버 지도에서 수집한 [도보 경로](data/restaurant_walk_routes.json) |
 
-식당 검색과 가격 조회에는 로컬 실행 시에도 공동 DB의 `public.soonhun_chunks_v2`가 필요합니다. [설계 문서](design.md)에서 5개 노드의 분기와 후보 선정 기준을 확인할 수 있습니다.
+식당 검색과 가격 조회에는 로컬 실행 시에도 공동 DB의 `public.soonhun_chunks_v2`가 필요합니다. [설계 문서](design.md)에서 조회 분기와 후보 선정 기준을 확인할 수 있습니다.
 
 ## 4. 실행 방법
 
@@ -62,7 +62,13 @@ cd sesac-workflow-team4
 uv sync
 ```
 
-저장소 최상위에 `.env`가 있으면 앱이 읽습니다. 환경 변수에 없는 값은 Streamlit Secrets에서 같은 이름으로 읽습니다. 실제 키와 DB 접속 주소는 저장소에 커밋하지 않습니다.
+로컬에서 매장 검색과 메뉴·가격을 확인하려면 프로젝트 루트의 `.env` 파일에 팀에서 안내한 Supabase V2 PostgreSQL 접속 문자열을 설정합니다. 아래 값은 형식 예시입니다.
+
+```dotenv
+SOONHUN_SUPABASE_DB_URL="postgresql://<USER>:<PASSWORD>@<POOLER_HOST>:5432/<DATABASE>"
+```
+
+ 환경 변수에 없는 값은 Streamlit Secrets에서 같은 이름으로 읽습니다. 실제 키와 DB 접속 주소는 저장소에 커밋하지 않습니다.
 
 | 필수 변수 | 용도 |
 |---|---|
