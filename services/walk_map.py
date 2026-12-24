@@ -18,6 +18,7 @@ ROUTE_STYLES = [
 
 class WalkRoute(TypedDict, total=False):
     id: str
+    option: str
     name: str
     url: str
     minutes: int
