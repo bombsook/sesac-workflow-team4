@@ -66,14 +66,14 @@ def _diverse_broth(matches: list[RestaurantMatch]) -> list[RestaurantMatch]:
         by_family.setdefault(family, match)
     preferred = ("국밥", "한식 탕·국", "찌개·전골")
     priority = [by_family[family] for family in preferred if family in by_family]
-    return (priority + [match for family, match in by_family.items() if family not in preferred])[:3]
+    return (priority + [match for family, match in by_family.items() if family not in preferred])[:4]
 
 
 def within_budget(matches: list[RestaurantMatch], limit_won: int, takeout: bool, comparison: str = "at_most") -> list[RestaurantMatch]:
     """가격 조건에 맞는 메뉴와 매장별 비중을 계산한다."""
     eligible: dict[str, list[dict]] = {}
     counts: dict[str, int] = {}
-    for key, name, price, kind, url, date in menu_prices():
+    for key, name, price, kind, url, date in menu_prices(ids=[item["restaurant_id"] for item in matches]):
         expected_kind = "포장·배달" if takeout else "일반"
         # 기존 자료는 지점 ID가 일치하는 매장 메뉴판 출처가 있을 때만 일반 메뉴로 취급한다.
         verified_dine_in = kind == "기존자료" and not takeout and re.fullmatch(
@@ -107,7 +107,8 @@ def rank_candidates(queries: list[str], matches: list[RestaurantMatch], limit: i
     general = wants_general_broth(queries)
     terms = set(re.findall(r"[가-힣A-Za-z]{2,}", " ".join(queries)))
     terms = {re.sub(r"(?:으로|이랑|하고|을|를|이|가|은|는|에|도)$", "", term) for term in terms}
-    terms -= {"메뉴", "추천", "식당", "맛집", "도보", "순헌관", "근처", "국물", "음식", "주변"}
+    terms -= {"메뉴", "추천", "식당", "맛집", "도보", "순헌관", "근처", "국물", "음식", "주변",
+              "아침", "점심", "저녁", "오늘", "내일", "지금", "혼밥"}
 
     def priority(match: RestaurantMatch) -> int:
         """상호나 후기의 우연한 단어 일치보다 음식 관련 필드를 신뢰한다."""
@@ -182,8 +183,8 @@ def verify_choices(
     matches = list(accepted.values())
     if any("price_ratio" in match for match in matches):
         order = {candidate["restaurant_id"]: index for index, candidate in enumerate(candidates)}
-        return sorted(matches, key=lambda match: order[match["restaurant_id"]])[:3]
-    return _diverse_broth(matches) if wants_general_broth(queries) else matches[:3]
+        return sorted(matches, key=lambda match: order[match["restaurant_id"]])[:4]
+    return _diverse_broth(matches) if wants_general_broth(queries) else matches[:4]
 
 
 def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> list[RestaurantMatch]:
@@ -200,7 +201,7 @@ def recommend_menus(queries: list[str], candidates: list[RestaurantMatch]) -> li
         return []
     try:
         prompt = PROMPT.read_text(encoding="utf-8-sig")
-        model = timely_chat(timeout=40, max_retries=1)
+        model = timely_chat(timeout=25, max_retries=0)
         result = model.with_structured_output(MenuChoices, method="function_calling").invoke([
             SystemMessage(content=prompt),
             HumanMessage(content=json.dumps({"queries": queries, "general_warm_broth": wants_general_broth(queries), "restaurants": evidence}, ensure_ascii=False)),
