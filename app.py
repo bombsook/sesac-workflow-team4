@@ -515,7 +515,8 @@ def show_message(message: dict, message_index: str) -> None:
                 facts = []
                 sources = []
                 if route:
-                    facts.append(f"<span>도보 {route['minutes']}분 · {route['meters']}m</span>")
+                    alternative = " · 대체 경로" if route.get("option", "reco") != "reco" else ""
+                    facts.append(f"<span>도보 {route['minutes']}분 · {route['meters']}m{alternative}</span>")
                 label = match.get("visit_label")
                 if label:
                     tone = "open"
